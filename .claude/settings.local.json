@@ -7,7 +7,15 @@
       "Bash(go build ./...)",
       "Bash(go run . seed)",
       "Bash(make help)",
-      "Bash(make native)"
+      "Bash(make native)",
+      "Bash(go vet ./...)",
+      "Bash(curl -s http://localhost:8080/api/errors)",
+      "Bash(curl -s http://localhost:8080/api/recent)",
+      "Bash(curl -s http://localhost:8080/)",
+      "Bash(kill 41843)",
+      "Bash(pkill -f \"go run . serve\")",
+      "Bash(lsof -ti :8080)",
+      "Bash(xargs kill -9)"
     ]
   }
 }

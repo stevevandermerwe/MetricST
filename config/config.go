@@ -20,6 +20,9 @@ type Config struct {
 
 	// StateFile is the path to the JSON file used to persist the incremental export checkpoint.
 	StateFile string
+
+	// Port is the TCP port the HTTP dashboard listens on.
+	Port int
 }
 
 // Load reads config from environment variables, falling back to sensible defaults.
@@ -29,6 +32,7 @@ func Load() *Config {
 		OutputDir:   getEnv("OUTPUT_DIR", "data"),
 		BatchSize:   getEnvInt("BATCH_SIZE", 10_000),
 		StateFile:   getEnv("STATE_FILE", "state/export_state.json"),
+		Port:        getEnvInt("PORT", 8080),
 	}
 }
 

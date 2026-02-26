@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LogExport Dashboard</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    body { min-height: 100vh; }
+    #sidebar {
+      width: 220px;
+      min-height: calc(100vh - 56px);
+      background: #1a1d20;
+      flex-shrink: 0;
+    }
+    #sidebar .nav-link {
+      color: #adb5bd;
+      border-radius: 6px;
+      margin: 2px 8px;
+      padding: 8px 14px;
+      font-size: .9rem;
+    }
+    #sidebar .nav-link:hover, #sidebar .nav-link.active {
+      background: #2c3034;
+      color: #fff;
+    }
+    #sidebar .nav-link .icon { margin-right: 8px; }
+    #main { flex: 1; padding: 28px 32px; overflow-x: auto; }
+    .section { display: none; }
+    .section.active { display: block; }
+    .badge-error   { background: #dc3545; }
+    .badge-warn    { background: #fd7e14; }
+    .badge-info    { background: #0d6efd; }
+    .badge-debug   { background: #6c757d; }
+    .progress-wrap { height: 24px; }
+    .sse-log { font-family: monospace; font-size: .8rem; max-height: 260px; overflow-y: auto;
+               background: #0d1117; border-radius: 6px; padding: 10px; }
+    .payload-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    .table-sm td, .table-sm th { font-size: .82rem; vertical-align: middle; }
+    #chart-canvas { max-height: 320px; }
+    .spinner-border { width: 1.2rem; height: 1.2rem; border-width: .18em; }
+    .no-data { color: #6c757d; font-style: italic; }
+  </style>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark bg-dark px-3" style="height:56px">
+  <span class="navbar-brand fw-bold">&#x1F4CA; LogExport</span>
+  <span class="text-secondary small" id="nav-port"></span>
+</nav>
+
+<div class="d-flex">
+  <!-- Sidebar -->
+  <div id="sidebar" class="pt-3">
+    <ul class="nav flex-column">
+      <li class="nav-item"><a class="nav-link active" href="#" data-section="summary">
+        <span class="icon">&#x1F4C8;</span>Summary</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="errors">
+        <span class="icon">&#x1F6A8;</span>Errors by Service</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="recent">
+        <span class="icon">&#x23F3;</span>Recent Errors</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="trace">
+        <span class="icon">&#x1F50D;</span>Trace Lookup</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="col">
+        <span class="icon">&#x1F5C4;</span>Column Search</a></li>
+      <li class="nav-item mt-3 border-top pt-3"><a class="nav-link" href="#" data-section="seed">
+        <span class="icon">&#x1F331;</span>Seed Data</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="exportop">
+        <span class="icon">&#x1F4E4;</span>Export from PG</a></li>
+    </ul>
+  </div>
+
+  <!-- Main content -->
+  <div id="main">
+
+    <!-- ── Summary ── -->
+    <div id="section-summary" class="section active">
+      <div class="d-flex align-items-center mb-3">
+        <h4 class="mb-0 me-3">Summary — Records by Day &amp; Level</h4>
+        <button class="btn btn-sm btn-outline-secondary" onclick="loadSummary()">&#x21BB; Refresh</button>
+      </div>
+      <canvas id="chart-canvas" class="mb-4"></canvas>
+      <div id="summary-table-wrap"></div>
+    </div>
+
+    <!-- ── Errors by Service ── -->
+    <div id="section-errors" class="section">
+      <div class="d-flex align-items-center mb-3">
+        <h4 class="mb-0 me-3">Top Errors &amp; Warnings by Service</h4>
+        <button class="btn btn-sm btn-outline-secondary" onclick="loadErrors()">&#x21BB; Refresh</button>
+      </div>
+      <div id="errors-table-wrap"></div>
+    </div>
+
+    <!-- ── Recent Errors ── -->
+    <div id="section-recent" class="section">
+      <div class="d-flex align-items-center mb-3">
+        <h4 class="mb-0 me-3">Recent Errors &amp; Warnings</h4>
+        <div class="input-group input-group-sm" style="width:140px">
+          <span class="input-group-text">N</span>
+          <input type="number" id="recent-n" class="form-control" value="20" min="1" max="1000">
+        </div>
+        <button class="btn btn-sm btn-outline-secondary ms-2" onclick="loadRecent()">&#x21BB; Refresh</button>
+      </div>
+      <div id="recent-table-wrap"></div>
+    </div>
+
+    <!-- ── Trace Lookup ── -->
+    <div id="section-trace" class="section">
+      <h4 class="mb-3">Trace Lookup</h4>
+      <div class="row g-2 mb-3">
+        <div class="col-auto flex-grow-1">
+          <input type="text" id="trace-id" class="form-control" placeholder="trace-xxxxxxxx">
+        </div>
+        <div class="col-auto">
+          <button class="btn btn-primary" onclick="loadTrace()">Search</button>
+        </div>
+      </div>
+      <div id="trace-table-wrap"></div>
+    </div>
+
+    <!-- ── Column Search ── -->
+    <div id="section-col" class="section">
+      <h4 class="mb-3">Column Search</h4>
+      <div class="row g-2 mb-3 align-items-end">
+        <div class="col-auto">
+          <label class="form-label small mb-1">Column</label>
+          <select id="col-column" class="form-select form-select-sm">
+            <option value="service">service</option>
+            <option value="level">level</option>
+            <option value="message">message</option>
+            <option value="trace_id">trace_id</option>
+            <option value="id">id</option>
+          </select>
+        </div>
+        <div class="col-auto flex-grow-1">
+          <label class="form-label small mb-1">Value</label>
+          <input type="text" id="col-value" class="form-control form-control-sm" placeholder="e.g. api-gateway">
+        </div>
+        <div class="col-auto">
+          <label class="form-label small mb-1">Limit</label>
+          <input type="number" id="col-limit" class="form-control form-control-sm" value="100" min="1" style="width:80px">
+        </div>
+        <div class="col-auto">
+          <div class="form-check mt-4">
+            <input class="form-check-input" type="checkbox" id="col-like">
+            <label class="form-check-label small" for="col-like">ILIKE (substring)</label>
+          </div>
+        </div>
+        <div class="col-auto">
+          <button class="btn btn-primary btn-sm" onclick="loadCol()">Search</button>
+        </div>
+      </div>
+      <div id="col-table-wrap"></div>
+    </div>
+
+    <!-- ── Seed ── -->
+    <div id="section-seed" class="section">
+      <h4 class="mb-3">Seed Synthetic Data</h4>
+      <p class="text-secondary">Generates 1 000 000 synthetic log records spread across the last 30 days.
+         No database required — data is written directly to the Parquet output directory.</p>
+      <button class="btn btn-success" id="btn-seed" onclick="runSeed()">&#x25B6; Run Seed</button>
+      <div id="seed-progress-wrap" class="mt-3 d-none">
+        <div class="progress progress-wrap mb-2">
+          <div id="seed-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+               style="width:0%">0%</div>
+        </div>
+        <div id="seed-sse-log" class="sse-log"></div>
+      </div>
+    </div>
+
+    <!-- ── Export ── -->
+    <div id="section-exportop" class="section">
+      <h4 class="mb-3">Export from PostgreSQL</h4>
+      <p class="text-secondary">Reads <code>app_logs</code> from PostgreSQL and writes Parquet files.
+         Configure <code>POSTGRES_DSN</code> before running.</p>
+      <div class="mb-3">
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="radio" name="exp-mode" id="exp-full" value="full" checked>
+          <label class="form-check-label" for="exp-full">Full export</label>
+        </div>
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="radio" name="exp-mode" id="exp-incr" value="incremental">
+          <label class="form-check-label" for="exp-incr">Incremental (since last run)</label>
+        </div>
+      </div>
+      <button class="btn btn-primary" id="btn-export" onclick="runExport()">&#x25B6; Run Export</button>
+      <div id="export-progress-wrap" class="mt-3 d-none">
+        <div class="progress progress-wrap mb-2">
+          <div id="export-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary"
+               style="width:100%">Running…</div>
+        </div>
+        <div id="export-sse-log" class="sse-log"></div>
+      </div>
+    </div>
+
+  </div><!-- /main -->
+</div><!-- /d-flex -->
+
+<!-- Payload modal -->
+<div class="modal fade" id="payload-modal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Full Payload</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <pre id="payload-text" class="text-break" style="white-space:pre-wrap;font-size:.82rem"></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// ── navigation ────────────────────────────────────────────────────────────────
+document.getElementById('nav-port').textContent = 'http://localhost:' + location.port;
+
+document.querySelectorAll('[data-section]').forEach(link => {
+  link.addEventListener('click', e => {
+    e.preventDefault();
+    const id = link.dataset.section;
+    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+    document.getElementById('section-' + id).classList.add('active');
+    document.querySelectorAll('[data-section]').forEach(l => l.classList.remove('active'));
+    link.classList.add('active');
+    // Auto-load on first visit
+    if (!link.dataset.loaded) {
+      link.dataset.loaded = '1';
+      const loaders = { summary: loadSummary, errors: loadErrors, recent: loadRecent };
+      if (loaders[id]) loaders[id]();
+    }
+  });
+});
+
+// ── utilities ─────────────────────────────────────────────────────────────────
+function levelBadge(lvl) {
+  const cls = { ERROR:'badge-error', WARN:'badge-warn', INFO:'badge-info', DEBUG:'badge-debug' };
+  return `<span class="badge ${cls[lvl]||'bg-secondary'}">${lvl}</span>`;
+}
+
+function emptyRow(cols, msg) {
+  return `<tr><td colspan="${cols}" class="text-center no-data py-3">${msg}</td></tr>`;
+}
+
+function spinner() {
+  return '<span class="spinner-border text-secondary" role="status"></span>';
+}
+
+function tableWrap(id, content) {
+  document.getElementById(id).innerHTML = content;
+}
+
+// payload modal
+const payloadModal = new bootstrap.Modal(document.getElementById('payload-modal'));
+function showPayload(text) {
+  document.getElementById('payload-text').textContent = text;
+  payloadModal.show();
+}
+
+// ── summary ───────────────────────────────────────────────────────────────────
+let summaryChart = null;
+
+async function loadSummary() {
+  tableWrap('summary-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  const res = await fetch('/api/summary');
+  const rows = await res.json();
+
+  if (!rows.length) {
+    tableWrap('summary-table-wrap', '<p class="no-data">No data yet — run Seed or Export first.</p>');
+    return;
+  }
+
+  // Build chart datasets — one dataset per level
+  const dayMap = {};
+  const levels = [];
+  rows.forEach(r => {
+    const key = `${r.year}-${String(r.month).padStart(2,'0')}-${String(r.day).padStart(2,'0')}`;
+    if (!dayMap[key]) dayMap[key] = {};
+    dayMap[key][r.level] = (dayMap[key][r.level] || 0) + Number(r.count);
+    if (!levels.includes(r.level)) levels.push(r.level);
+  });
+  const labels = Object.keys(dayMap).sort();
+  const levelColors = { ERROR:'#dc3545', WARN:'#fd7e14', INFO:'#0d6efd', DEBUG:'#6c757d' };
+
+  const datasets = levels.map(lvl => ({
+    label: lvl,
+    data: labels.map(d => dayMap[d][lvl] || 0),
+    backgroundColor: levelColors[lvl] || '#adb5bd',
+    borderRadius: 2,
+  }));
+
+  const ctx = document.getElementById('chart-canvas').getContext('2d');
+  if (summaryChart) summaryChart.destroy();
+  summaryChart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'top' } },
+      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
+    }
+  });
+
+  // Table
+  const thead = `<thead class="table-dark"><tr><th>Year</th><th>Month</th><th>Day</th><th>Level</th><th class="text-end">Count</th></tr></thead>`;
+  const tbody = rows.map(r =>
+    `<tr><td>${r.year}</td><td>${String(r.month).padStart(2,'0')}</td><td>${String(r.day).padStart(2,'0')}</td>
+     <td>${levelBadge(r.level)}</td><td class="text-end">${r.count.toLocaleString()}</td></tr>`
+  ).join('');
+  tableWrap('summary-table-wrap',
+    `<div class="table-responsive"><table class="table table-sm table-hover table-striped">
+      ${thead}<tbody>${tbody}</tbody></table></div>`);
+}
+
+// ── errors by service ─────────────────────────────────────────────────────────
+async function loadErrors() {
+  tableWrap('errors-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  const res = await fetch('/api/errors');
+  const rows = await res.json();
+
+  if (!rows.length) {
+    tableWrap('errors-table-wrap', '<p class="no-data">No error/warn records found.</p>');
+    return;
+  }
+
+  const thead = `<thead class="table-dark"><tr><th>Service</th><th>Level</th><th class="text-end">Count</th></tr></thead>`;
+  const tbody = rows.map(r =>
+    `<tr><td>${r.service}</td><td>${levelBadge(r.level)}</td><td class="text-end">${r.count.toLocaleString()}</td></tr>`
+  ).join('');
+  tableWrap('errors-table-wrap',
+    `<div class="table-responsive"><table class="table table-sm table-hover table-striped">
+      ${thead}<tbody>${tbody}</tbody></table></div>`);
+}
+
+// ── recent ────────────────────────────────────────────────────────────────────
+async function loadRecent() {
+  const n = document.getElementById('recent-n').value || 20;
+  tableWrap('recent-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  const res = await fetch(`/api/recent?n=${n}`);
+  renderLogTable('recent-table-wrap', await res.json());
+}
+
+// ── trace ─────────────────────────────────────────────────────────────────────
+async function loadTrace() {
+  const id = document.getElementById('trace-id').value.trim();
+  if (!id) return;
+  tableWrap('trace-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  const res = await fetch(`/api/trace?id=${encodeURIComponent(id)}`);
+  renderLogTable('trace-table-wrap', await res.json());
+}
+
+// ── col search ────────────────────────────────────────────────────────────────
+async function loadCol() {
+  const column = document.getElementById('col-column').value;
+  const value  = document.getElementById('col-value').value.trim();
+  const limit  = document.getElementById('col-limit').value || 100;
+  const like   = document.getElementById('col-like').checked;
+  if (!value) return;
+
+  tableWrap('col-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  const url = `/api/col?column=${encodeURIComponent(column)}&value=${encodeURIComponent(value)}&limit=${limit}&like=${like}`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.error) {
+    tableWrap('col-table-wrap', `<div class="alert alert-danger">${data.error}</div>`);
+    return;
+  }
+  renderLogTable('col-table-wrap', data);
+}
+
+// ── shared log table renderer ─────────────────────────────────────────────────
+function renderLogTable(wrapId, rows) {
+  if (!rows.length) {
+    tableWrap(wrapId, '<p class="no-data">No records found.</p>');
+    return;
+  }
+  const thead = `<thead class="table-dark"><tr>
+    <th>ID</th><th>Timestamp</th><th>Level</th><th>Service</th>
+    <th>Message</th><th>Trace ID</th><th>Payload</th></tr></thead>`;
+  const tbody = rows.map(r => {
+    const pay = r.payload_preview || '';
+    return `<tr>
+      <td>${r.id}</td>
+      <td style="white-space:nowrap">${r.timestamp}</td>
+      <td>${levelBadge(r.level)}</td>
+      <td>${r.service}</td>
+      <td>${escHtml(r.message)}</td>
+      <td><code style="font-size:.75rem">${r.trace_id}</code></td>
+      <td class="payload-cell" onclick="showPayload(${JSON.stringify(pay)})" title="Click to expand">${escHtml(pay)}</td>
+    </tr>`;
+  }).join('');
+  tableWrap(wrapId,
+    `<p class="text-secondary small mb-1">${rows.length.toLocaleString()} record(s)</p>
+     <div class="table-responsive">
+       <table class="table table-sm table-hover table-striped">
+         ${thead}<tbody>${tbody}</tbody>
+       </table></div>`);
+}
+
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+// ── seed ──────────────────────────────────────────────────────────────────────
+function runSeed() {
+  document.getElementById('btn-seed').disabled = true;
+  const wrap = document.getElementById('seed-progress-wrap');
+  wrap.classList.remove('d-none');
+  const bar  = document.getElementById('seed-bar');
+  const log  = document.getElementById('seed-sse-log');
+  bar.style.width = '0%'; bar.textContent = '0%';
+  log.textContent = '';
+
+  const es = new EventSource('/api/seed');
+
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    const line = document.createElement('div');
+    line.textContent = JSON.stringify(d);
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+
+    if (d.type === 'progress') {
+      bar.style.width = d.pct + '%';
+      bar.textContent = d.pct + '%';
+    } else if (d.type === 'done') {
+      bar.style.width = '100%';
+      bar.textContent = '100% — done in ' + d.elapsed;
+      bar.classList.remove('progress-bar-animated');
+      es.close();
+      document.getElementById('btn-seed').disabled = false;
+      // Reload summary so user can immediately see the new data
+      setTimeout(() => {
+        document.querySelector('[data-section="summary"]').click();
+      }, 800);
+    } else if (d.type === 'error') {
+      bar.classList.add('bg-danger');
+      bar.textContent = 'Error';
+      es.close();
+      document.getElementById('btn-seed').disabled = false;
+    }
+  };
+
+  es.onerror = () => {
+    es.close();
+    document.getElementById('btn-seed').disabled = false;
+  };
+}
+
+// ── export ────────────────────────────────────────────────────────────────────
+function runExport() {
+  const mode = document.querySelector('input[name="exp-mode"]:checked').value;
+  document.getElementById('btn-export').disabled = true;
+
+  const wrap = document.getElementById('export-progress-wrap');
+  wrap.classList.remove('d-none');
+  const bar  = document.getElementById('export-bar');
+  const log  = document.getElementById('export-sse-log');
+  bar.style.width = '100%'; bar.textContent = 'Running…';
+  log.textContent = '';
+
+  const es = new EventSource(`/api/export?mode=${mode}`);
+
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    const line = document.createElement('div');
+    line.textContent = JSON.stringify(d);
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+
+    if (d.type === 'progress') {
+      bar.textContent = `${d.done.toLocaleString()} rows exported…`;
+    } else if (d.type === 'done') {
+      bar.textContent = 'Done — ' + d.elapsed;
+      bar.classList.remove('progress-bar-animated');
+      es.close();
+      document.getElementById('btn-export').disabled = false;
+    } else if (d.type === 'error') {
+      bar.classList.add('bg-danger');
+      bar.textContent = 'Error: ' + d.message;
+      es.close();
+      document.getElementById('btn-export').disabled = false;
+    }
+  };
+
+  es.onerror = () => {
+    es.close();
+    document.getElementById('btn-export').disabled = false;
+  };
+}
+
+// auto-load summary on first open
+loadSummary();
+document.querySelector('[data-section="summary"]').dataset.loaded = '1';
+</script>
+</body>
+</html>
