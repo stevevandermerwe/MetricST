@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:duckdb.org)",
+      "Bash(go run . query trace trace-4601c945)",
+      "Bash(go build ./...)",
+      "Bash(go run . seed)",
+      "Bash(make help)",
+      "Bash(make native)"
+    ]
+  }
+}
