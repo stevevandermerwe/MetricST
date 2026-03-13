@@ -1,0 +1,29 @@
+## Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.prof
+coverprofile
+
+## Build outputs
+dist/
+bin/
+
+## Local data (generated parquet output)
+data/
+
+## Local state (incremental checkpoint)
+state/
+
+## Editor/IDE
+.DS_Store
+.idea/
+.vscode/
+
+## Tooling local config
+.claude/settings.local.json
+

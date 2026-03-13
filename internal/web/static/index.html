@@ -66,7 +66,9 @@
       <li class="nav-item"><a class="nav-link" href="#" data-section="col">
         <span class="icon">&#x1F5C4;</span>Column Search</a></li>
       <li class="nav-item mt-3 border-top pt-3"><a class="nav-link" href="#" data-section="seed">
-        <span class="icon">&#x1F331;</span>Seed Data</a></li>
+        <span class="icon">&#x1F331;</span>Seed Parquet</a></li>
+      <li class="nav-item"><a class="nav-link" href="#" data-section="seeddb">
+        <span class="icon">&#x1F5C3;</span>Seed PostgreSQL</a></li>
       <li class="nav-item"><a class="nav-link" href="#" data-section="exportop">
         <span class="icon">&#x1F4E4;</span>Export from PG</a></li>
     </ul>
@@ -168,6 +170,25 @@
                style="width:0%">0%</div>
         </div>
         <div id="seed-sse-log" class="sse-log"></div>
+      </div>
+    </div>
+
+    <!-- ── Seed PostgreSQL ── -->
+    <div id="section-seeddb" class="section">
+      <h4 class="mb-3">Seed PostgreSQL</h4>
+      <p class="text-secondary">Inserts <strong>100 000</strong> synthetic log records into the
+         <code>app_logs</code> table. Creates the table automatically if it doesn't exist.
+         Configure <code>POSTGRES_DSN</code> before running.</p>
+      <div class="alert alert-secondary small py-2 mb-3">
+        <strong>DSN:</strong> <code id="seeddb-dsn" class="text-warning">loading…</code>
+      </div>
+      <button class="btn btn-success" id="btn-seeddb" onclick="runSeedDB()">&#x25B6; Run Seed PostgreSQL</button>
+      <div id="seeddb-progress-wrap" class="mt-3 d-none">
+        <div class="progress progress-wrap mb-2">
+          <div id="seeddb-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+               style="width:0%">0%</div>
+        </div>
+        <div id="seeddb-sse-log" class="sse-log"></div>
       </div>
     </div>
 
@@ -452,6 +473,60 @@ function runSeed() {
     document.getElementById('btn-seed').disabled = false;
   };
 }
+
+// ── seed-db ───────────────────────────────────────────────────────────────────
+function runSeedDB() {
+  document.getElementById('btn-seeddb').disabled = true;
+  const wrap = document.getElementById('seeddb-progress-wrap');
+  wrap.classList.remove('d-none');
+  const bar  = document.getElementById('seeddb-bar');
+  const log  = document.getElementById('seeddb-sse-log');
+  bar.style.width = '0%'; bar.textContent = '0%';
+  bar.classList.remove('bg-danger');
+  bar.classList.add('bg-success', 'progress-bar-animated');
+  log.textContent = '';
+
+  const es = new EventSource('/api/seed-db');
+
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    const line = document.createElement('div');
+    line.textContent = JSON.stringify(d);
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+
+    if (d.type === 'progress') {
+      bar.style.width = d.pct + '%';
+      bar.textContent = d.pct + '%  (' + d.done.toLocaleString() + ' / ' + d.total.toLocaleString() + ')';
+    } else if (d.type === 'done') {
+      bar.style.width = '100%';
+      bar.textContent = '100% — done in ' + d.elapsed;
+      bar.classList.remove('progress-bar-animated');
+      es.close();
+      document.getElementById('btn-seeddb').disabled = false;
+    } else if (d.type === 'error') {
+      bar.classList.remove('bg-success');
+      bar.classList.add('bg-danger');
+      bar.textContent = 'Error';
+      es.close();
+      document.getElementById('btn-seeddb').disabled = false;
+    }
+  };
+
+  es.onerror = () => {
+    es.close();
+    document.getElementById('btn-seeddb').disabled = false;
+  };
+}
+
+// Show the configured DSN (redacted password) when the section is first opened
+fetch('/api/config').then(r => r.ok ? r.json() : null).then(cfg => {
+  if (cfg && cfg.postgres_dsn) {
+    // Redact password: postgres://user:PASS@host → postgres://user:***@host
+    const dsn = cfg.postgres_dsn.replace(/:([^:@]+)@/, ':***@');
+    document.getElementById('seeddb-dsn').textContent = dsn;
+  }
+}).catch(() => {});
 
 // ── export ────────────────────────────────────────────────────────────────────
 function runExport() {

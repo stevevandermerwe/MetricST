@@ -30,6 +30,9 @@ func (s *Server) Handler() http.Handler {
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /", http.FileServerFS(static))
 
+	// Config endpoint (non-sensitive info).
+	mux.HandleFunc("GET /api/config", s.handleConfig)
+
 	// Data endpoints (JSON).
 	mux.HandleFunc("GET /api/summary", s.handleSummary)
 	mux.HandleFunc("GET /api/errors", s.handleErrors)
@@ -39,6 +42,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Operation endpoints (SSE progress stream).
 	mux.HandleFunc("GET /api/seed", s.handleSeed)
+	mux.HandleFunc("GET /api/seed-db", s.handleSeedDB)
 	mux.HandleFunc("GET /api/export", s.handleExport)
 
 	return mux

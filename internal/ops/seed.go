@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"strings"
 	"time"
 
 	"github.com/metricst/logexport/config"
@@ -70,7 +69,7 @@ func RunSeed(ctx context.Context, cfg *config.Config, onProgress func(done, tota
 			Message:   messages[rng.Intn(len(messages))],
 			TraceID:   fmt.Sprintf("trace-%08x", rng.Uint32()),
 			CreatedAt: ts,
-			Payload:   generateXMLPayload(rng, i, svc, lvl, ts),
+			Payload:   sharedXMLPayload(rng, i, svc, lvl, ts),
 		})
 
 		if len(batch) == 100 {
@@ -97,59 +96,4 @@ func RunSeed(ctx context.Context, cfg *config.Config, onProgress func(done, tota
 		onProgress(SeedTotal, SeedTotal)
 	}
 	return nil
-}
-
-// ── XML payload generator ─────────────────────────────────────────────────────
-
-var (
-	xmlRegions = []string{"us-east-1", "us-west-2", "eu-west-1", "ap-southeast-1"}
-	xmlActions = []string{"login", "logout", "create", "update", "delete", "read", "publish", "consume"}
-)
-
-func generateXMLPayload(rng *rand.Rand, id int, service, level string, ts time.Time) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, `<event id="%d" ts="%s">`, id, ts.Format(time.RFC3339))
-	fmt.Fprintf(&b, `<service>%s</service>`, service)
-	fmt.Fprintf(&b, `<level>%s</level>`, level)
-	fmt.Fprintf(&b, `<action>%s</action>`, xmlActions[rng.Intn(len(xmlActions))])
-
-	switch rng.Intn(4) {
-	case 0:
-		// Tier 1 — tiny: header only
-
-	case 1:
-		// Tier 2 — small
-		fmt.Fprintf(&b, `<requestId>req-%08x</requestId>`, rng.Uint32())
-		fmt.Fprintf(&b, `<userId>user-%d</userId>`, rng.Intn(100_000))
-
-	case 2:
-		// Tier 3 — medium
-		fmt.Fprintf(&b, `<requestId>req-%08x</requestId>`, rng.Uint32())
-		fmt.Fprintf(&b, `<userId>user-%d</userId>`, rng.Intn(100_000))
-		fmt.Fprintf(&b, `<metadata>`)
-		fmt.Fprintf(&b, `<region>%s</region>`, xmlRegions[rng.Intn(len(xmlRegions))])
-		fmt.Fprintf(&b, `<version>%d.%d.%d</version>`, rng.Intn(5)+1, rng.Intn(10), rng.Intn(100))
-		fmt.Fprintf(&b, `<durationMs>%d</durationMs>`, rng.Intn(5000))
-		fmt.Fprintf(&b, `</metadata>`)
-
-	case 3:
-		// Tier 4 — large
-		fmt.Fprintf(&b, `<requestId>req-%08x</requestId>`, rng.Uint32())
-		fmt.Fprintf(&b, `<userId>user-%d</userId>`, rng.Intn(100_000))
-		fmt.Fprintf(&b, `<metadata>`)
-		fmt.Fprintf(&b, `<region>%s</region>`, xmlRegions[rng.Intn(len(xmlRegions))])
-		fmt.Fprintf(&b, `<version>%d.%d.%d</version>`, rng.Intn(5)+1, rng.Intn(10), rng.Intn(100))
-		fmt.Fprintf(&b, `<durationMs>%d</durationMs>`, rng.Intn(5000))
-		fmt.Fprintf(&b, `<retryCount>%d</retryCount>`, rng.Intn(5))
-		fmt.Fprintf(&b, `</metadata>`)
-		fmt.Fprintf(&b, `<params>`)
-		for j := 0; j < rng.Intn(8)+2; j++ {
-			fmt.Fprintf(&b, `<param key="p%d">%08x</param>`, j, rng.Uint32())
-		}
-		fmt.Fprintf(&b, `</params>`)
-	}
-
-	b.WriteString(`</event>`)
-	return b.String()
 }

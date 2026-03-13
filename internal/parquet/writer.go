@@ -25,8 +25,8 @@ import (
 //
 // Call Close when done to flush and close all open file handles.
 type PartitionedWriter struct {
-	baseDir   string
-	runTag    string // timestamp suffix shared across all files in this run
+	baseDir    string
+	runTag     string // timestamp suffix shared across all files in this run
 	partitions map[string]*openPartition
 }
 

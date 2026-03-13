@@ -33,6 +33,15 @@ var noDataErrors = []duckdb.ServiceErrorRow{}
 
 // ── JSON handlers ─────────────────────────────────────────────────────────────
 
+// GET /api/config — returns non-sensitive config values so the UI can display them.
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"postgres_dsn": s.cfg.PostgresDSN,
+		"output_dir":   s.cfg.OutputDir,
+		"port":         s.cfg.Port,
+	})
+}
+
 // GET /api/summary
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	if !duckdb.HasData(s.cfg.OutputDir) {
@@ -226,6 +235,43 @@ func (s *Server) handleSeed(w http.ResponseWriter, r *http.Request) {
 	sseFlush(w, f, map[string]any{
 		"type":    "done",
 		"total":   ops.SeedTotal,
+		"elapsed": time.Since(start).Round(time.Millisecond).String(),
+	})
+}
+
+// GET /api/seed-db
+// Streams SSE progress events while inserting 100 000 synthetic records into PostgreSQL.
+func (s *Server) handleSeedDB(w http.ResponseWriter, r *http.Request) {
+	f, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	start := time.Now()
+
+	err := ops.RunSeedDB(r.Context(), s.cfg, func(done, total int64) {
+		pct := done * 100 / total
+		sseFlush(w, f, map[string]any{
+			"type":  "progress",
+			"done":  done,
+			"total": total,
+			"pct":   pct,
+		})
+	})
+
+	if err != nil {
+		sseFlush(w, f, map[string]any{"type": "error", "message": err.Error()})
+		return
+	}
+	sseFlush(w, f, map[string]any{
+		"type":    "done",
+		"total":   ops.SeedDBTotal,
 		"elapsed": time.Since(start).Round(time.Millisecond).String(),
 	})
 }

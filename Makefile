@@ -87,8 +87,9 @@ darwin-arm64: | $(DIST)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Linux
-# musl-based cross-compilers produce fully static binaries that run on any
-# Linux distro without glibc version issues.
+# Note: go-duckdb ships prebuilt DuckDB static libraries for Linux that are
+# linked against glibc. These cannot be linked with musl toolchains and will
+# fail with undefined references like __memcpy_chk / __snprintf_chk.
 #
 # Install on macOS:
 #   brew install filosottile/musl-cross/musl-cross
@@ -101,13 +102,42 @@ darwin-arm64: | $(DIST)
 linux: linux-amd64 linux-arm64
 
 linux-amd64: | $(DIST)
+ifeq ($(HOST_OS),darwin)
+	@command -v docker >/dev/null 2>&1 || (echo "docker not found; install Docker Desktop (or run: make native)"; exit 1)
+	@docker info >/dev/null 2>&1 || (echo "docker daemon not running; start Docker Desktop and retry"; exit 1)
+	docker run --rm \
+	  --platform linux/amd64 \
+	  -v "$(CURDIR)":/src \
+	  -v "$(CURDIR)/$(DIST)":/dist \
+	  -w /src \
+	  golang:1.24-bookworm \
+	  bash -c '\
+	    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+	      go build $(GOFLAGS) -o /dist/$(APP)-linux-amd64 .'
+else
 	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CC=$(CC_LINUX_AMD64) \
 	  go build $(GOFLAGS) -o $(DIST)/$(APP)-linux-amd64 .
+endif
 	@echo "→  $(DIST)/$(APP)-linux-amd64"
 
 linux-arm64: | $(DIST)
+ifeq ($(HOST_OS),darwin)
+	@command -v docker >/dev/null 2>&1 || (echo "docker not found; install Docker Desktop (or run: make native)"; exit 1)
+	@docker info >/dev/null 2>&1 || (echo "docker daemon not running; start Docker Desktop and retry"; exit 1)
+	docker run --rm \
+	  --platform linux/amd64 \
+	  -v "$(CURDIR)":/src \
+	  -v "$(CURDIR)/$(DIST)":/dist \
+	  -w /src \
+	  golang:1.24-bookworm \
+	  bash -c '\
+	    apt-get update -q && apt-get install -y -q gcc-aarch64-linux-gnu && \
+	    CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc \
+	      go build $(GOFLAGS) -o /dist/$(APP)-linux-arm64 .'
+else
 	CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=$(CC_LINUX_ARM64) \
 	  go build $(GOFLAGS) -o $(DIST)/$(APP)-linux-arm64 .
+endif
 	@echo "→  $(DIST)/$(APP)-linux-arm64"
 
 ## linux-docker: build both Linux targets inside a Docker container.

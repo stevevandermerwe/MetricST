@@ -26,6 +26,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/metricst/logexport/config"
 	"github.com/metricst/logexport/internal/duckdb"
+	"github.com/metricst/logexport/internal/mcpserver"
 	"github.com/metricst/logexport/internal/ops"
 	"github.com/metricst/logexport/internal/web"
 )
@@ -50,12 +52,16 @@ func main() {
 	switch os.Args[1] {
 	case "seed":
 		err = runSeed(ctx, cfg)
+	case "seed-db":
+		err = runSeedDB(ctx, cfg)
 	case "export":
 		err = runExport(ctx, cfg, os.Args[2:])
 	case "serve":
 		err = runServe(cfg)
 	case "query":
 		err = runQuery(ctx, cfg, os.Args[2:])
+	case "mcp":
+		err = runMCP(ctx, cfg)
 	default:
 		printUsage()
 		os.Exit(1)
@@ -82,6 +88,23 @@ func runSeed(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	fmt.Println("Done. Run `logexport query summary` to explore the data.")
+	return nil
+}
+
+func runSeedDB(ctx context.Context, cfg *config.Config) error {
+	fmt.Printf("Seeding %d synthetic log records into PostgreSQL …\n", ops.SeedDBTotal)
+
+	last := int64(0)
+	err := ops.RunSeedDB(ctx, cfg, func(done, total int64) {
+		if done != last {
+			fmt.Printf("  %d / %d\n", done, total)
+			last = done
+		}
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("Done. Run `logexport export --full` to export to Parquet.")
 	return nil
 }
 
@@ -190,13 +213,22 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 	}
 }
 
+// ── mcp ───────────────────────────────────────────────────────────────────────
+
+// runMCP starts the MCP server over stdio for integration with MCP clients.
+func runMCP(ctx context.Context, cfg *config.Config) error {
+	log.SetOutput(io.Discard)
+	return mcpserver.Start(ctx, cfg)
+}
+
 // ── usage ─────────────────────────────────────────────────────────────────────
 
 func printUsage() {
 	os.Stdout.WriteString(`logexport — PostgreSQL log exporter to Parquet / DuckDB
 
 COMMANDS
-  seed                  Write 1 000 000 synthetic records (no database required)
+  seed                  Write 1 000 000 synthetic records to Parquet (no database required)
+  seed-db               Write 100 000 synthetic records to PostgreSQL
   export [flags]        Export app_logs from PostgreSQL to Parquet files
     --full              Full export — reads every row   (default)
     --incremental       Incremental — only rows since last run
@@ -224,5 +256,6 @@ QUICK START (no database)
   go run . seed            # generate data
   go run . query summary   # inspect via CLI
   go run . serve           # open http://localhost:8080
+  logexport mcp            # run MCP server over stdio (for Claude Desktop)
 `)
 }
