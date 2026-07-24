@@ -184,16 +184,19 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 
 	case "col":
 		if len(args) < 3 {
-			return fmt.Errorf("usage: query col <column> <value> [--like] [--limit N]\n  columns: id | level | service | message | trace_id")
+			return fmt.Errorf("usage: query col <column> <value> [--like] [--regex] [--limit N] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--extract <field>]\n  columns: id | level | service | message | trace_id | payload")
 		}
-		column := args[1]
-		value := args[2]
-		limit := 100
-		useLike := false
+		q := duckdb.ColumnQuery{
+			Column: args[1],
+			Value:  args[2],
+			Limit:  0, // 0 triggers default limit logic in QueryByColumn
+		}
 		for i := 3; i < len(args); i++ {
 			switch args[i] {
 			case "--like":
-				useLike = true
+				q.UseLike = true
+			case "--regex":
+				q.UseRegex = true
 			case "--limit":
 				if i+1 >= len(args) {
 					return fmt.Errorf("--limit requires a value")
@@ -202,11 +205,29 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 				if parseErr != nil || n <= 0 {
 					return fmt.Errorf("--limit must be a positive integer, got %q", args[i+1])
 				}
-				limit = n
+				q.Limit = n
+				i++
+			case "--from":
+				if i+1 >= len(args) {
+					return fmt.Errorf("--from requires a date (YYYY-MM-DD)")
+				}
+				q.FromDate = args[i+1]
+				i++
+			case "--to":
+				if i+1 >= len(args) {
+					return fmt.Errorf("--to requires a date (YYYY-MM-DD)")
+				}
+				q.ToDate = args[i+1]
+				i++
+			case "--extract":
+				if i+1 >= len(args) {
+					return fmt.Errorf("--extract requires a field name")
+				}
+				q.ExtractField = args[i+1]
 				i++
 			}
 		}
-		return duckdb.SearchByColumn(ctx, db, cfg.OutputDir, column, value, limit, useLike, os.Stdout)
+		return duckdb.SearchByColumn(ctx, db, cfg.OutputDir, q, os.Stdout)
 
 	default:
 		return fmt.Errorf("unknown query command %q — try: summary | errors | trace <id> | recent [N] | col <column> <value>", args[0])
@@ -240,10 +261,13 @@ COMMANDS
     trace <id>          All records for a distributed trace ID
     recent [N]          Most recent N error/warn records (default: 20)
     col <column> <value>          Exact match across all partitions
-      --like            Substring search (ILIKE %value%) instead of exact match
-      --limit N         Cap result rows (default: 100)
-      Queryable columns: id | level | service | message | trace_id
-      (payload is stored but not filterable; shown as 80-char preview in results)
+      --like            Substring search (ILIKE %value%)
+      --regex           Full regex match (regexp_matches)
+      --limit N         Cap result rows (default: 100, max 10 000)
+      --from YYYY-MM-DD Partition pruning start date
+      --to YYYY-MM-DD   Partition pruning end date
+      --extract <field> Extract named field from XML/JSON payload
+      Queryable columns: id | level | service | message | trace_id | payload
 
 ENVIRONMENT VARIABLES
   POSTGRES_DSN   postgres://user:pass@host:5432/db?sslmode=disable

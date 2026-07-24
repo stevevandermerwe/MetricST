@@ -147,24 +147,24 @@ func Start(ctx context.Context, cfg *config.Config) error {
 
 	// query.col
 	type colIn struct {
-		Column string `json:"column" jsonschema:"id|level|service|message|trace_id"`
-		Value  string `json:"value" jsonschema:"value to match"`
-		Like   bool   `json:"like" jsonschema:"substring search (ILIKE) for text columns"`
-		Limit  int    `json:"limit" jsonschema:"row cap (default 100)"`
+		Column   string `json:"column" jsonschema:"id|level|service|message|trace_id|payload"`
+		Value    string `json:"value" jsonschema:"value to match"`
+		Like     bool   `json:"like" jsonschema:"substring search (ILIKE) for text columns"`
+		Regex    bool   `json:"regex" jsonschema:"regex match for text columns"`
+		Limit    int    `json:"limit" jsonschema:"row cap (default 100, max 10 000)"`
+		FromDate string `json:"from" jsonschema:"start date (YYYY-MM-DD) for partition pruning"`
+		ToDate   string `json:"to" jsonschema:"end date (YYYY-MM-DD) for partition pruning"`
+		Extract  string `json:"extract" jsonschema:"field name to extract from XML/JSON payload"`
 	}
 	type colOut struct {
 		Rows []duckdb.LogRow `json:"rows"`
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query_col",
-		Description: "Search by column across partitions",
+		Description: "Search by column across partitions with optional date pruning, regex, and payload field extraction",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in colIn) (*mcp.CallToolResult, colOut, error) {
 		if in.Column == "" || in.Value == "" {
 			return nil, colOut{}, fmt.Errorf("column and value are required")
-		}
-		limit := in.Limit
-		if limit <= 0 {
-			limit = 100
 		}
 		if !duckdb.HasData(cfg.OutputDir) {
 			return nil, colOut{Rows: []duckdb.LogRow{}}, nil
@@ -174,7 +174,16 @@ func Start(ctx context.Context, cfg *config.Config) error {
 			return nil, colOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
-		rows, err := duckdb.QueryByColumn(ctx, db, cfg.OutputDir, in.Column, in.Value, limit, in.Like)
+		rows, err := duckdb.QueryByColumn(ctx, db, cfg.OutputDir, duckdb.ColumnQuery{
+			Column:       in.Column,
+			Value:        in.Value,
+			Limit:        in.Limit,
+			UseLike:      in.Like,
+			UseRegex:     in.Regex,
+			FromDate:     in.FromDate,
+			ToDate:       in.ToDate,
+			ExtractField: in.Extract,
+		})
 		if err != nil {
 			return nil, colOut{}, err
 		}
@@ -551,7 +560,12 @@ func readCol(ctx context.Context, cfg *config.Config, column, value string, like
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := duckdb.QueryByColumn(c, db, cfg.OutputDir, column, value, limit, like)
+	rows, err := duckdb.QueryByColumn(c, db, cfg.OutputDir, duckdb.ColumnQuery{
+		Column:  column,
+		Value:   value,
+		Limit:   limit,
+		UseLike: like,
+	})
 	if err != nil {
 		return nil, err
 	}

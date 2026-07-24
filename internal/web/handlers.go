@@ -161,13 +161,17 @@ func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 100
+	limit := 0
 	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			limit = n
 		}
 	}
 	useLike := q.Get("like") == "true"
+	useRegex := q.Get("regex") == "true"
+	fromDate := q.Get("from")
+	toDate := q.Get("to")
+	extractField := q.Get("extract")
 
 	if !duckdb.HasData(s.cfg.OutputDir) {
 		writeJSON(w, noDataLog)
@@ -180,7 +184,16 @@ func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	rows, err := duckdb.QueryByColumn(r.Context(), db, s.cfg.OutputDir, column, value, limit, useLike)
+	rows, err := duckdb.QueryByColumn(r.Context(), db, s.cfg.OutputDir, duckdb.ColumnQuery{
+		Column:       column,
+		Value:        value,
+		Limit:        limit,
+		UseLike:      useLike,
+		UseRegex:     useRegex,
+		FromDate:     fromDate,
+		ToDate:       toDate,
+		ExtractField: extractField,
+	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return

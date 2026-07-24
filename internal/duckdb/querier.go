@@ -16,8 +16,7 @@ import (
 	_ "github.com/marcboeker/go-duckdb" // registers the "duckdb" driver
 )
 
-// Open returns an in-memory DuckDB connection.  The database exists only for
-// the lifetime of the returned *sql.DB; close it when done.
+// Open returns an in-memory DuckDB connection.
 func Open() (*sql.DB, error) {
 	db, err := sql.Open("duckdb", "")
 	if err != nil {
@@ -30,36 +29,9 @@ func Open() (*sql.DB, error) {
 	return db, nil
 }
 
-// glob returns the Hive glob pattern that matches all Parquet files under baseDir.
-func glob(baseDir string) string {
-	return fmt.Sprintf("%s/year=*/month=*/day=*/*.parquet", baseDir)
-}
-
-// queryableColumns is the whitelist of column names allowed in SearchByColumn.
-// "payload" is intentionally absent — it holds large XML blobs and is surfaced
-// only as a truncated preview in result rows, never as a filter predicate.
-var queryableColumns = map[string]bool{
-	"id":       true,
-	"level":    true,
-	"service":  true,
-	"message":  true,
-	"trace_id": true,
-}
-
-// stringColumns is the subset of queryableColumns that hold text values.
-// Only these columns support --like (ILIKE); numeric columns such as "id"
-// require exact equality and will return a clear error if --like is requested.
-var stringColumns = map[string]bool{
-	"level":    true,
-	"service":  true,
-	"message":  true,
-	"trace_id": true,
-}
-
 // ── Tabwriter output wrappers (used by the CLI) ───────────────────────────────
 
-// SummaryByDayAndLevel prints record counts grouped by (year, month, day, level),
-// ordered chronologically then by count descending.
+// SummaryByDayAndLevel prints record counts grouped by (year, month, day, level).
 func SummaryByDayAndLevel(ctx context.Context, db *sql.DB, baseDir string, out io.Writer) error {
 	rows, err := QuerySummary(ctx, db, baseDir)
 	if err != nil {
@@ -75,8 +47,7 @@ func SummaryByDayAndLevel(ctx context.Context, db *sql.DB, baseDir string, out i
 	return tw.Flush()
 }
 
-// ErrorsByService prints the top 20 services by error/warn volume across the
-// entire dataset, useful for identifying noisy services at a glance.
+// ErrorsByService prints the top 20 services by error/warn volume.
 func ErrorsByService(ctx context.Context, db *sql.DB, baseDir string, out io.Writer) error {
 	rows, err := QueryErrorsByService(ctx, db, baseDir)
 	if err != nil {
@@ -92,8 +63,7 @@ func ErrorsByService(ctx context.Context, db *sql.DB, baseDir string, out io.Wri
 	return tw.Flush()
 }
 
-// SearchByTraceID prints every log record that shares the given trace ID,
-// ordered by timestamp. Useful for reconstructing a distributed request trace.
+// SearchByTraceID prints every log record that shares the given trace ID.
 func SearchByTraceID(ctx context.Context, db *sql.DB, baseDir, traceID string, out io.Writer) error {
 	rows, err := QueryByTraceID(ctx, db, baseDir, traceID)
 	if err != nil {
@@ -114,8 +84,7 @@ func SearchByTraceID(ctx context.Context, db *sql.DB, baseDir, traceID string, o
 	return nil
 }
 
-// RecentErrors returns the most recent error and warn records across all
-// partitions, ordered newest-first.
+// RecentErrors returns the most recent error and warn records.
 func RecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit int, out io.Writer) error {
 	rows, err := QueryRecentErrors(ctx, db, baseDir, limit)
 	if err != nil {
@@ -132,42 +101,70 @@ func RecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit int, ou
 	return tw.Flush()
 }
 
-// SearchByColumn finds all records where the named column matches value, spanning
-// every date partition (DuckDB reads all files; no partition pruning applies here
-// unless the column happens to be a Hive partition key).
-//
-// Allowed columns: id, level, service, message, trace_id.
-// The payload column is not filterable; it appears as a truncated preview only.
-//
-// Set useLike=true to perform a case-insensitive substring search (ILIKE) instead
-// of exact equality.  For example, value="timeout" with useLike=true matches any
-// message containing the word "timeout".
-//
-// limit caps the result set (default suggested: 100).
-func SearchByColumn(ctx context.Context, db *sql.DB, baseDir, column, value string, limit int, useLike bool, out io.Writer) error {
-	rows, err := QueryByColumn(ctx, db, baseDir, column, value, limit, useLike)
+// SearchByColumn runs a column/payload search and prints the results.
+func SearchByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuery, out io.Writer) error {
+	rows, err := QueryByColumn(ctx, db, baseDir, q)
 	if err != nil {
 		return err
 	}
 
+	// Describe the search mode.
 	op := "="
-	if useLike {
+	switch {
+	case q.UseRegex:
+		op = "regexp"
+	case q.UseLike:
 		op = "ILIKE"
 	}
 
+	extractNote := ""
+	if q.ExtractField != "" {
+		extractNote = fmt.Sprintf("  extracting field: %s", q.ExtractField)
+	}
+
+	rangeNote := ""
+	if q.FromDate != "" || q.ToDate != "" {
+		rangeNote = fmt.Sprintf("  date range: %s → %s", q.FromDate, q.ToDate)
+	}
+
+	// Header
+	header := "ID\tTIMESTAMP\tLEVEL\tSERVICE\tMESSAGE\tTRACE_ID\tPAYLOAD (first 200 chars)"
+	if q.ExtractField != "" {
+		header += "\tEXTRACTED"
+	}
+	fmt.Fprintln(out, header)
+	sep := "--\t---------\t-----\t-------\t-------\t--------\t-------------------------"
+	if q.ExtractField != "" {
+		sep += "\t---------"
+	}
+	fmt.Fprintln(out, sep)
+
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTIMESTAMP\tLEVEL\tSERVICE\tMESSAGE\tTRACE_ID\tPAYLOAD (first 80 chars)")
-	fmt.Fprintln(tw, "--\t---------\t-----\t-------\t-------\t--------\t------------------------")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		line := fmt.Sprintf("%d\t%s\t%s\t%s\t%s\t%s\t%s",
 			r.ID, r.Timestamp, r.Level, r.Service, r.Message, r.TraceID, r.PayloadPreview)
+		if q.ExtractField != "" {
+			line += fmt.Sprintf("\t%s", r.ExtractedValue)
+		}
+		fmt.Fprintln(tw, line)
 	}
 	tw.Flush()
 
 	if len(rows) == 0 {
-		fmt.Fprintf(out, "(no records found where %s %s %q)\n", column, op, value)
+		fmt.Fprintf(out, "(no records found where %s %s %q", q.Column, op, q.Value)
+		if rangeNote != "" {
+			fmt.Fprint(out, rangeNote)
+		}
+		fmt.Fprintln(out, ")")
 	} else {
-		fmt.Fprintf(out, "\n%d record(s) found\n", len(rows))
+		fmt.Fprintf(out, "\n%d record(s) found  (column %s %s %q", len(rows), q.Column, op, q.Value)
+		if rangeNote != "" {
+			fmt.Fprint(out, rangeNote)
+		}
+		if extractNote != "" {
+			fmt.Fprint(out, extractNote)
+		}
+		fmt.Fprintln(out, ")")
 	}
 	return nil
 }

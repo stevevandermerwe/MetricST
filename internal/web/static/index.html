@@ -1,254 +1,458 @@
 <!doctype html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LogExport Dashboard</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            border: 'hsl(var(--border))',
+            background: 'hsl(var(--background))',
+            foreground: 'hsl(var(--foreground))',
+            muted: 'hsl(var(--muted))',
+            'muted-foreground': 'hsl(var(--muted-foreground))',
+            accent: 'hsl(var(--accent))',
+            'accent-foreground': 'hsl(var(--accent-foreground))',
+            card: 'hsl(var(--card))',
+            'card-foreground': 'hsl(var(--card-foreground))',
+            destructive: 'hsl(var(--destructive))',
+            'destructive-foreground': 'hsl(var(--destructive-foreground))',
+            primary: 'hsl(var(--primary))',
+            'primary-foreground': 'hsl(var(--primary-foreground))',
+            secondary: 'hsl(var(--secondary))',
+            'secondary-foreground': 'hsl(var(--secondary-foreground))',
+          },
+          borderRadius: {
+            lg: 'var(--radius)',
+            md: 'calc(var(--radius) - 2px)',
+            sm: 'calc(var(--radius) - 4px)',
+          },
+        }
+      }
+    }
+  </script>
   <style>
-    body { min-height: 100vh; }
-    #sidebar {
-      width: 220px;
-      min-height: calc(100vh - 56px);
-      background: #1a1d20;
-      flex-shrink: 0;
+    :root {
+      --background: 240 10% 3.9%;
+      --foreground: 0 0% 98%;
+      --card: 240 10% 3.9%;
+      --card-foreground: 0 0% 98%;
+      --popover: 240 10% 3.9%;
+      --popover-foreground: 0 0% 98%;
+      --primary: 262.1 83.3% 57.8%;
+      --primary-foreground: 0 0% 98%;
+      --secondary: 240 3.7% 15.9%;
+      --secondary-foreground: 0 0% 98%;
+      --muted: 240 3.7% 15.9%;
+      --muted-foreground: 240 5% 64.9%;
+      --accent: 240 3.7% 15.9%;
+      --accent-foreground: 0 0% 98%;
+      --destructive: 0 62.8% 30.6%;
+      --destructive-foreground: 0 0% 98%;
+      --border: 240 3.7% 15.9%;
+      --input: 240 3.7% 15.9%;
+      --ring: 262.1 83.3% 57.8%;
+      --radius: 0.5rem;
     }
-    #sidebar .nav-link {
-      color: #adb5bd;
-      border-radius: 6px;
-      margin: 2px 8px;
-      padding: 8px 14px;
-      font-size: .9rem;
-    }
-    #sidebar .nav-link:hover, #sidebar .nav-link.active {
-      background: #2c3034;
-      color: #fff;
-    }
-    #sidebar .nav-link .icon { margin-right: 8px; }
-    #main { flex: 1; padding: 28px 32px; overflow-x: auto; }
-    .section { display: none; }
-    .section.active { display: block; }
-    .badge-error   { background: #dc3545; }
-    .badge-warn    { background: #fd7e14; }
-    .badge-info    { background: #0d6efd; }
-    .badge-debug   { background: #6c757d; }
-    .progress-wrap { height: 24px; }
-    .sse-log { font-family: monospace; font-size: .8rem; max-height: 260px; overflow-y: auto;
-               background: #0d1117; border-radius: 6px; padding: 10px; }
-    .payload-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-    .table-sm td, .table-sm th { font-size: .82rem; vertical-align: middle; }
-    #chart-canvas { max-height: 320px; }
-    .spinner-border { width: 1.2rem; height: 1.2rem; border-width: .18em; }
-    .no-data { color: #6c757d; font-style: italic; }
+    * { border-color: hsl(var(--border)); }
+    body { background: hsl(var(--background)); color: hsl(var(--foreground)); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: hsl(var(--muted)); border-radius: 3px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground)); }
+    pre { tab-size: 2; }
   </style>
 </head>
-<body>
+<body class="min-h-screen">
 
-<!-- Navbar -->
-<nav class="navbar navbar-dark bg-dark px-3" style="height:56px">
-  <span class="navbar-brand fw-bold">&#x1F4CA; LogExport</span>
-  <span class="text-secondary small" id="nav-port"></span>
-</nav>
-
-<div class="d-flex">
+<div class="flex h-screen overflow-hidden">
   <!-- Sidebar -->
-  <div id="sidebar" class="pt-3">
-    <ul class="nav flex-column">
-      <li class="nav-item"><a class="nav-link active" href="#" data-section="summary">
-        <span class="icon">&#x1F4C8;</span>Summary</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="errors">
-        <span class="icon">&#x1F6A8;</span>Errors by Service</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="recent">
-        <span class="icon">&#x23F3;</span>Recent Errors</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="trace">
-        <span class="icon">&#x1F50D;</span>Trace Lookup</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="col">
-        <span class="icon">&#x1F5C4;</span>Column Search</a></li>
-      <li class="nav-item mt-3 border-top pt-3"><a class="nav-link" href="#" data-section="seed">
-        <span class="icon">&#x1F331;</span>Seed Parquet</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="seeddb">
-        <span class="icon">&#x1F5C3;</span>Seed PostgreSQL</a></li>
-      <li class="nav-item"><a class="nav-link" href="#" data-section="exportop">
-        <span class="icon">&#x1F4E4;</span>Export from PG</a></li>
-    </ul>
-  </div>
+  <aside class="w-64 flex-shrink-0 border-r border-border bg-card flex flex-col">
+    <div class="p-6 border-b border-border">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center border border-primary/20">
+          <svg class="w-6 h-6 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="9" ry="3"/>
+            <path d="M3 5V19A9 3 0 0 0 21 19V5"/>
+            <path d="M3 12A9 3 0 0 0 21 12"/>
+            <path d="M12 8L15 11M12 8L9 11M12 8V16"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="font-semibold text-foreground">LogExport</h1>
+          <p class="text-xs text-muted-foreground">PostgreSQL to Parquet</p>
+        </div>
+      </div>
+    </div>
+    
+    <nav class="flex-1 p-4 space-y-1">
+      <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 px-3">Analytics</p>
+      <a href="#" data-section="summary" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="bar-chart-3" class="w-4 h-4"></i> Summary
+      </a>
+      <a href="#" data-section="errors" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="alert-triangle" class="w-4 h-4"></i> Errors by Service
+      </a>
+      <a href="#" data-section="recent" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="clock" class="w-4 h-4"></i> Recent Errors
+      </a>
+      
+      <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 mt-6 px-3">Search</p>
+      <a href="#" data-section="trace" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="fingerprint" class="w-4 h-4"></i> Trace Lookup
+      </a>
+      <a href="#" data-section="col" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="search" class="w-4 h-4"></i> Column Search
+      </a>
+      
+      <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 mt-6 px-3">Operations</p>
+      <a href="#" data-section="seed" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="file-plus" class="w-4 h-4"></i> Seed Parquet
+      </a>
+      <a href="#" data-section="seeddb" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="server" class="w-4 h-4"></i> Seed PostgreSQL
+      </a>
+      <a href="#" data-section="exportop" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="arrow-up-down" class="w-4 h-4"></i> Export from PG
+      </a>
+    </nav>
+    
+    <div class="p-4 border-t border-border">
+      <div class="flex items-center gap-2 text-xs text-muted-foreground">
+        <i data-lucide="globe" class="w-3 h-3"></i>
+        <span id="nav-port">localhost:8080</span>
+      </div>
+    </div>
+  </aside>
 
   <!-- Main content -->
-  <div id="main">
+  <main class="flex-1 overflow-y-auto">
+    <div class="p-8 max-w-7xl mx-auto">
 
-    <!-- ── Summary ── -->
-    <div id="section-summary" class="section active">
-      <div class="d-flex align-items-center mb-3">
-        <h4 class="mb-0 me-3">Summary — Records by Day &amp; Level</h4>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadSummary()">&#x21BB; Refresh</button>
-      </div>
-      <canvas id="chart-canvas" class="mb-4"></canvas>
-      <div id="summary-table-wrap"></div>
-    </div>
+      <!-- ── Summary ── -->
+      <section id="section-summary" class="section space-y-6">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-2xl font-semibold">Summary</h2>
+            <p class="text-sm text-muted-foreground">Records by day and log level</p>
+          </div>
+          <button onclick="loadSummary()" class="btn btn-outline btn-sm gap-2">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh
+          </button>
+        </div>
+        <div class="bg-card rounded-lg border border-border p-6">
+          <canvas id="chart-canvas" class="max-h-80"></canvas>
+        </div>
+        <div id="summary-table-wrap"></div>
+      </section>
 
-    <!-- ── Errors by Service ── -->
-    <div id="section-errors" class="section">
-      <div class="d-flex align-items-center mb-3">
-        <h4 class="mb-0 me-3">Top Errors &amp; Warnings by Service</h4>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadErrors()">&#x21BB; Refresh</button>
-      </div>
-      <div id="errors-table-wrap"></div>
-    </div>
+      <!-- ── Errors by Service ── -->
+      <section id="section-errors" class="section space-y-6 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-2xl font-semibold">Errors by Service</h2>
+            <p class="text-sm text-muted-foreground">Top services with error and warning logs</p>
+          </div>
+          <button onclick="loadErrors()" class="btn btn-outline btn-sm gap-2">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh
+          </button>
+        </div>
+        <div id="errors-table-wrap"></div>
+      </section>
 
-    <!-- ── Recent Errors ── -->
-    <div id="section-recent" class="section">
-      <div class="d-flex align-items-center mb-3">
-        <h4 class="mb-0 me-3">Recent Errors &amp; Warnings</h4>
-        <div class="input-group input-group-sm" style="width:140px">
-          <span class="input-group-text">N</span>
-          <input type="number" id="recent-n" class="form-control" value="20" min="1" max="1000">
-        </div>
-        <button class="btn btn-sm btn-outline-secondary ms-2" onclick="loadRecent()">&#x21BB; Refresh</button>
-      </div>
-      <div id="recent-table-wrap"></div>
-    </div>
-
-    <!-- ── Trace Lookup ── -->
-    <div id="section-trace" class="section">
-      <h4 class="mb-3">Trace Lookup</h4>
-      <div class="row g-2 mb-3">
-        <div class="col-auto flex-grow-1">
-          <input type="text" id="trace-id" class="form-control" placeholder="trace-xxxxxxxx">
-        </div>
-        <div class="col-auto">
-          <button class="btn btn-primary" onclick="loadTrace()">Search</button>
-        </div>
-      </div>
-      <div id="trace-table-wrap"></div>
-    </div>
-
-    <!-- ── Column Search ── -->
-    <div id="section-col" class="section">
-      <h4 class="mb-3">Column Search</h4>
-      <div class="row g-2 mb-3 align-items-end">
-        <div class="col-auto">
-          <label class="form-label small mb-1">Column</label>
-          <select id="col-column" class="form-select form-select-sm">
-            <option value="service">service</option>
-            <option value="level">level</option>
-            <option value="message">message</option>
-            <option value="trace_id">trace_id</option>
-            <option value="id">id</option>
-          </select>
-        </div>
-        <div class="col-auto flex-grow-1">
-          <label class="form-label small mb-1">Value</label>
-          <input type="text" id="col-value" class="form-control form-control-sm" placeholder="e.g. api-gateway">
-        </div>
-        <div class="col-auto">
-          <label class="form-label small mb-1">Limit</label>
-          <input type="number" id="col-limit" class="form-control form-control-sm" value="100" min="1" style="width:80px">
-        </div>
-        <div class="col-auto">
-          <div class="form-check mt-4">
-            <input class="form-check-input" type="checkbox" id="col-like">
-            <label class="form-check-label small" for="col-like">ILIKE (substring)</label>
+      <!-- ── Recent Errors ── -->
+      <section id="section-recent" class="section space-y-6 hidden">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-2xl font-semibold">Recent Errors</h2>
+            <p class="text-sm text-muted-foreground">Latest error and warning records</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2">
+              <label class="text-sm text-muted-foreground">Limit:</label>
+              <input type="number" id="recent-n" value="20" min="1" max="1000" 
+                     class="w-20 h-9 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+            <button onclick="loadRecent()" class="btn btn-outline btn-sm gap-2">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh
+            </button>
           </div>
         </div>
-        <div class="col-auto">
-          <button class="btn btn-primary btn-sm" onclick="loadCol()">Search</button>
-        </div>
-      </div>
-      <div id="col-table-wrap"></div>
-    </div>
+        <div id="recent-table-wrap"></div>
+      </section>
 
-    <!-- ── Seed ── -->
-    <div id="section-seed" class="section">
-      <h4 class="mb-3">Seed Synthetic Data</h4>
-      <p class="text-secondary">Generates 1 000 000 synthetic log records spread across the last 30 days.
-         No database required — data is written directly to the Parquet output directory.</p>
-      <button class="btn btn-success" id="btn-seed" onclick="runSeed()">&#x25B6; Run Seed</button>
-      <div id="seed-progress-wrap" class="mt-3 d-none">
-        <div class="progress progress-wrap mb-2">
-          <div id="seed-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success"
-               style="width:0%">0%</div>
+      <!-- ── Trace Lookup ── -->
+      <section id="section-trace" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Trace Lookup</h2>
+          <p class="text-sm text-muted-foreground">Search all records for a given trace ID</p>
         </div>
-        <div id="seed-sse-log" class="sse-log"></div>
-      </div>
-    </div>
+        <div class="flex gap-3">
+          <input type="text" id="trace-id" placeholder="trace-xxxxxxxx" 
+                 class="flex-1 h-10 px-4 rounded-md border border-input bg-background text-sm"
+                 onkeydown="if(event.key==='Enter')loadTrace()">
+          <button onclick="loadTrace()" class="btn btn-primary gap-2">
+            <i data-lucide="search" class="w-4 h-4"></i> Search
+          </button>
+        </div>
+        <div id="trace-recent-list"></div>
+        <div id="trace-table-wrap"></div>
+      </section>
 
-    <!-- ── Seed PostgreSQL ── -->
-    <div id="section-seeddb" class="section">
-      <h4 class="mb-3">Seed PostgreSQL</h4>
-      <p class="text-secondary">Inserts <strong>100 000</strong> synthetic log records into the
-         <code>app_logs</code> table. Creates the table automatically if it doesn't exist.
-         Configure <code>POSTGRES_DSN</code> before running.</p>
-      <div class="alert alert-secondary small py-2 mb-3">
-        <strong>DSN:</strong> <code id="seeddb-dsn" class="text-warning">loading…</code>
-      </div>
-      <button class="btn btn-success" id="btn-seeddb" onclick="runSeedDB()">&#x25B6; Run Seed PostgreSQL</button>
-      <div id="seeddb-progress-wrap" class="mt-3 d-none">
-        <div class="progress progress-wrap mb-2">
-          <div id="seeddb-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success"
-               style="width:0%">0%</div>
+      <!-- ── Column Search ── -->
+      <section id="section-col" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Column Search</h2>
+          <p class="text-sm text-muted-foreground">Search across all partitions — supports payload search, regex, date pruning, and field extraction</p>
         </div>
-        <div id="seeddb-sse-log" class="sse-log"></div>
-      </div>
-    </div>
+        <div class="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="space-y-2">
+              <label class="text-sm font-medium">Column</label>
+              <select id="col-column" class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+                <option value="service">service</option>
+                <option value="level">level</option>
+                <option value="message">message</option>
+                <option value="trace_id">trace_id</option>
+                <option value="payload">payload</option>
+                <option value="id">id</option>
+              </select>
+            </div>
+            <div class="space-y-2 lg:col-span-2">
+              <label class="text-sm font-medium">Value</label>
+              <input type="text" id="col-value" placeholder="e.g. api-gateway" 
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">Limit</label>
+              <input type="number" id="col-limit" value="100" min="1" 
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="space-y-2">
+              <label class="text-sm font-medium">From date</label>
+              <input type="date" id="col-from" 
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">To date</label>
+              <input type="date" id="col-to" 
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">Extract field</label>
+              <input type="text" id="col-extract" placeholder="e.g. region, durationMs"
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+          </div>
+          <div class="flex items-center gap-4">
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" id="col-like" class="w-4 h-4 rounded border-input">
+              <span>ILIKE</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" id="col-regex" class="w-4 h-4 rounded border-input">
+              <span>Regex</span>
+            </label>
+            <button onclick="loadCol()" class="btn btn-primary gap-2 ml-auto">
+              <i data-lucide="search" class="w-4 h-4"></i> Search
+            </button>
+          </div>
+        </div>
+        <div id="col-table-wrap"></div>
+      </section>
 
-    <!-- ── Export ── -->
-    <div id="section-exportop" class="section">
-      <h4 class="mb-3">Export from PostgreSQL</h4>
-      <p class="text-secondary">Reads <code>app_logs</code> from PostgreSQL and writes Parquet files.
-         Configure <code>POSTGRES_DSN</code> before running.</p>
-      <div class="mb-3">
-        <div class="form-check form-check-inline">
-          <input class="form-check-input" type="radio" name="exp-mode" id="exp-full" value="full" checked>
-          <label class="form-check-label" for="exp-full">Full export</label>
+      <!-- ── Seed ── -->
+      <section id="section-seed" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Seed Synthetic Data</h2>
+          <p class="text-sm text-muted-foreground">Generate 1,000,000 synthetic log records to Parquet files</p>
         </div>
-        <div class="form-check form-check-inline">
-          <input class="form-check-input" type="radio" name="exp-mode" id="exp-incr" value="incremental">
-          <label class="form-check-label" for="exp-incr">Incremental (since last run)</label>
+        <div class="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div class="flex items-start gap-4">
+            <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+              <i data-lucide="file-plus" class="w-5 h-5 text-primary"></i>
+            </div>
+            <div class="flex-1">
+              <h3 class="font-medium">Parquet Seed</h3>
+              <p class="text-sm text-muted-foreground mt-1">Creates synthetic records spread across 30 days. No database required.</p>
+            </div>
+          </div>
+          <button id="btn-seed" onclick="runSeed()" class="btn btn-primary gap-2">
+            <i data-lucide="play" class="w-4 h-4"></i> Run Seed
+          </button>
         </div>
-      </div>
-      <button class="btn btn-primary" id="btn-export" onclick="runExport()">&#x25B6; Run Export</button>
-      <div id="export-progress-wrap" class="mt-3 d-none">
-        <div class="progress progress-wrap mb-2">
-          <div id="export-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary"
-               style="width:100%">Running…</div>
+        <div id="seed-progress-wrap" class="hidden space-y-4">
+          <div class="bg-card rounded-lg border border-border p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium" id="seed-label">Generating records...</span>
+              <span class="text-sm text-muted-foreground" id="seed-pct">0%</span>
+            </div>
+            <div class="h-2 bg-secondary rounded-full overflow-hidden">
+              <div id="seed-bar" class="h-full bg-primary transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+          <div id="seed-sse-log" class="bg-secondary rounded-lg p-4 font-mono text-xs text-muted-foreground max-h-64 overflow-y-auto scrollbar-thin"></div>
         </div>
-        <div id="export-sse-log" class="sse-log"></div>
-      </div>
-    </div>
+      </section>
 
-  </div><!-- /main -->
-</div><!-- /d-flex -->
+      <!-- ── Seed PostgreSQL ── -->
+      <section id="section-seeddb" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Seed PostgreSQL</h2>
+          <p class="text-sm text-muted-foreground">Insert 100,000 synthetic records into PostgreSQL</p>
+        </div>
+        <div class="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div class="flex items-start gap-4">
+            <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+              <i data-lucide="database" class="w-5 h-5 text-primary"></i>
+            </div>
+            <div class="flex-1">
+              <h3 class="font-medium">PostgreSQL Seed</h3>
+              <p class="text-sm text-muted-foreground mt-1">Creates the table if needed. Configure <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">POSTGRES_DSN</code> first.</p>
+            </div>
+          </div>
+          <div class="bg-secondary rounded-lg p-3 font-mono text-xs text-muted-foreground">
+            <span class="text-muted-foreground/60">DSN:</span> <span id="seeddb-dsn" class="text-primary">loading...</span>
+          </div>
+          <button id="btn-seeddb" onclick="runSeedDB()" class="btn btn-primary gap-2">
+            <i data-lucide="play" class="w-4 h-4"></i> Run Seed PostgreSQL
+          </button>
+        </div>
+        <div id="seeddb-progress-wrap" class="hidden space-y-4">
+          <div class="bg-card rounded-lg border border-border p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium" id="seeddb-label">Inserting records...</span>
+              <span class="text-sm text-muted-foreground" id="seeddb-pct">0%</span>
+            </div>
+            <div class="h-2 bg-secondary rounded-full overflow-hidden">
+              <div id="seeddb-bar" class="h-full bg-primary transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+          <div id="seeddb-sse-log" class="bg-secondary rounded-lg p-4 font-mono text-xs text-muted-foreground max-h-64 overflow-y-auto scrollbar-thin"></div>
+        </div>
+      </section>
+
+      <!-- ── Export ── -->
+      <section id="section-exportop" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Export from PostgreSQL</h2>
+          <p class="text-sm text-muted-foreground">Read app_logs and write to Parquet format</p>
+        </div>
+        <div class="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div class="flex items-start gap-4">
+            <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+              <i data-lucide="arrow-up-down" class="w-5 h-5 text-primary"></i>
+            </div>
+            <div class="flex-1">
+              <h3 class="font-medium">Export Operation</h3>
+              <p class="text-sm text-muted-foreground mt-1">Configure <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">POSTGRES_DSN</code> before running.</p>
+            </div>
+          </div>
+          <div class="flex gap-4">
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="radio" name="exp-mode" value="full" checked class="w-4 h-4">
+              <span>Full export</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="radio" name="exp-mode" value="incremental" class="w-4 h-4">
+              <span>Incremental</span>
+            </label>
+          </div>
+          <button id="btn-export" onclick="runExport()" class="btn btn-primary gap-2">
+            <i data-lucide="play" class="w-4 h-4"></i> Run Export
+          </button>
+        </div>
+        <div id="export-progress-wrap" class="hidden space-y-4">
+          <div class="bg-card rounded-lg border border-border p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium" id="export-label">Exporting records...</span>
+              <span class="text-sm text-muted-foreground" id="export-rows">0 rows</span>
+            </div>
+            <div class="h-2 bg-secondary rounded-full overflow-hidden">
+              <div id="export-bar" class="h-full bg-primary transition-all duration-300 animate-pulse" style="width: 100%"></div>
+            </div>
+          </div>
+          <div id="export-sse-log" class="bg-secondary rounded-lg p-4 font-mono text-xs text-muted-foreground max-h-64 overflow-y-auto scrollbar-thin"></div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
 
 <!-- Payload modal -->
-<div class="modal fade" id="payload-modal" tabindex="-1">
-  <div class="modal-dialog modal-lg">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title">Full Payload</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+<div id="payload-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/50" onclick="closePayloadModal()"></div>
+  <div class="absolute inset-4 md:inset-20 bg-card rounded-xl border border-border shadow-2xl flex flex-col">
+    <div class="flex items-center justify-between p-4 border-b border-border">
+      <h3 class="font-semibold">Full Payload</h3>
+      <button onclick="closePayloadModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <pre id="payload-text" class="flex-1 p-4 overflow-auto text-sm font-mono whitespace-pre-wrap break-all scrollbar-thin"></pre>
+  </div>
+</div>
+
+<!-- Trace Detail modal -->
+<div id="trace-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/50" onclick="closeTraceModal()"></div>
+  <div class="absolute inset-4 md:inset-10 bg-card rounded-xl border border-border shadow-2xl flex flex-col overflow-hidden">
+    <div class="flex items-center justify-between p-4 border-b border-border">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+          <i data-lucide="git-branch" class="w-4 h-4 text-primary"></i>
+        </div>
+        <div>
+          <h3 class="font-semibold">Trace Details</h3>
+          <p id="trace-modal-id" class="text-xs text-muted-foreground font-mono"></p>
+        </div>
       </div>
-      <div class="modal-body">
-        <pre id="payload-text" class="text-break" style="white-space:pre-wrap;font-size:.82rem"></pre>
-      </div>
+      <button onclick="closeTraceModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin">
+      <div id="trace-modal-content"></div>
     </div>
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+// ── Tailwind-like button classes ──────────────────────────────────────────────
+const btnBase = 'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:pointer-events-none';
+const btnStyles = {
+  primary: `${btnBase} bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2`,
+  outline: `${btnBase} border border-input bg-background hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2`,
+  ghost: `${btnBase} hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2`,
+};
+document.head.insertAdjacentHTML('beforeend', `<style>.btn{${btnStyles.primary}}.btn-primary{${btnStyles.primary}}.btn-outline{${btnStyles.outline}}.btn-ghost{${btnStyles.ghost}}.btn-sm{${btnBase} h-9 px-3 text-xs}</style>`);
+
+// ── Initialize Lucide icons ───────────────────────────────────────────────────
+lucide.createIcons();
+
 // ── navigation ────────────────────────────────────────────────────────────────
-document.getElementById('nav-port').textContent = 'http://localhost:' + location.port;
+document.getElementById('nav-port').textContent = location.host;
 
 document.querySelectorAll('[data-section]').forEach(link => {
   link.addEventListener('click', e => {
     e.preventDefault();
     const id = link.dataset.section;
-    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    document.getElementById('section-' + id).classList.add('active');
-    document.querySelectorAll('[data-section]').forEach(l => l.classList.remove('active'));
-    link.classList.add('active');
-    // Auto-load on first visit
+    document.querySelectorAll('.section').forEach(s => s.classList.add('hidden'));
+    document.querySelectorAll('.section').forEach(s => s.classList.remove('space-y-6'));
+    document.getElementById('section-' + id).classList.remove('hidden');
+    document.getElementById('section-' + id).classList.add('space-y-6');
+    document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('bg-accent', 'text-accent-foreground'));
+    link.classList.add('bg-accent', 'text-accent-foreground');
     if (!link.dataset.loaded) {
       link.dataset.loaded = '1';
       const loaders = { summary: loadSummary, errors: loadErrors, recent: loadRecent };
@@ -256,46 +460,153 @@ document.querySelectorAll('[data-section]').forEach(link => {
     }
   });
 });
+document.querySelector('[data-section="summary"]').classList.add('bg-accent', 'text-accent-foreground');
 
 // ── utilities ─────────────────────────────────────────────────────────────────
 function levelBadge(lvl) {
-  const cls = { ERROR:'badge-error', WARN:'badge-warn', INFO:'badge-info', DEBUG:'badge-debug' };
-  return `<span class="badge ${cls[lvl]||'bg-secondary'}">${lvl}</span>`;
+  const colors = {
+    ERROR: 'bg-red-500/20 text-red-400 border border-red-500/30',
+    WARN: 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30',
+    INFO: 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
+    DEBUG: 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+  };
+  const cls = colors[lvl] || 'bg-gray-500/20 text-gray-400';
+  return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${cls}">${lvl}</span>`;
 }
 
-function emptyRow(cols, msg) {
-  return `<tr><td colspan="${cols}" class="text-center no-data py-3">${msg}</td></tr>`;
+function emptyState(msg) {
+  return `<div class="flex flex-col items-center justify-center py-16 text-center">
+    <div class="w-12 h-12 rounded-full bg-secondary flex items-center justify-center mb-4">
+      <i data-lucide="inbox" class="w-6 h-6 text-muted-foreground"></i>
+    </div>
+    <p class="text-muted-foreground">${msg}</p>
+  </div>`;
 }
 
-function spinner() {
-  return '<span class="spinner-border text-secondary" role="status"></span>';
+function loadingState() {
+  return `<div class="flex items-center justify-center py-16">
+    <div class="w-8 h-8 border-4 border-primary/30 border-t-primary rounded-full animate-spin"></div>
+  </div>`;
 }
 
 function tableWrap(id, content) {
   document.getElementById(id).innerHTML = content;
+  lucide.createIcons();
 }
 
-// payload modal
-const payloadModal = new bootstrap.Modal(document.getElementById('payload-modal'));
 function showPayload(text) {
   document.getElementById('payload-text').textContent = text;
-  payloadModal.show();
+  document.getElementById('payload-modal').classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closePayloadModal() {
+  document.getElementById('payload-modal').classList.add('hidden');
+}
+
+function closeTraceModal() {
+  document.getElementById('trace-modal').classList.add('hidden');
+}
+
+async function showTraceDetail(traceId) {
+  const modal = document.getElementById('trace-modal');
+  const content = document.getElementById('trace-modal-content');
+  const traceIdEl = document.getElementById('trace-modal-id');
+  
+  modal.classList.remove('hidden');
+  traceIdEl.textContent = traceId;
+  content.innerHTML = loadingState();
+  lucide.createIcons();
+
+  try {
+    const res = await fetch(`/api/trace?id=${encodeURIComponent(traceId)}`);
+    const rows = await res.json();
+    
+    if (!rows.length) {
+      content.innerHTML = emptyState('No records found for this trace.');
+      return;
+    }
+
+    const startTime = new Date(Math.min(...rows.map(r => new Date(r.timestamp))));
+    const endTime = new Date(Math.max(...rows.map(r => new Date(r.timestamp))));
+    const duration = endTime - startTime;
+
+    let html = `
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div class="bg-secondary rounded-lg p-4">
+          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Records</p>
+          <p class="text-2xl font-semibold">${rows.length}</p>
+        </div>
+        <div class="bg-secondary rounded-lg p-4">
+          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Services</p>
+          <p class="text-2xl font-semibold">${[...new Set(rows.map(r => r.service))].length}</p>
+        </div>
+        <div class="bg-secondary rounded-lg p-4">
+          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Duration</p>
+          <p class="text-2xl font-semibold">${duration}ms</p>
+        </div>
+        <div class="bg-secondary rounded-lg p-4">
+          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Started</p>
+          <p class="text-sm font-mono">${startTime.toLocaleTimeString()}</p>
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        <h4 class="font-medium text-sm text-muted-foreground uppercase tracking-wider">Timeline</h4>
+        <div class="relative">
+          <div class="absolute left-4 top-0 bottom-0 w-0.5 bg-border"></div>
+          <div class="space-y-4">`;
+
+    rows.forEach((r, i) => {
+      const ts = new Date(r.timestamp);
+      const timeOffset = i === 0 ? 0 : Math.round(new Date(r.timestamp) - startTime);
+      html += `
+            <div class="relative pl-10">
+              <div class="absolute left-2.5 top-2 w-3 h-3 rounded-full ${r.level === 'ERROR' ? 'bg-red-500 ring-4 ring-red-500/20' : r.level === 'WARN' ? 'bg-yellow-500 ring-4 ring-yellow-500/20' : 'bg-primary ring-4 ring-primary/20'}"></div>
+              <div class="bg-secondary rounded-lg border border-border p-4 hover:border-primary/50 transition-colors">
+                <div class="flex items-start justify-between gap-4 mb-2">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-sm">${escHtml(r.service)}</span>
+                    ${levelBadge(r.level)}
+                  </div>
+                  <span class="text-xs text-muted-foreground font-mono">+${timeOffset}ms</span>
+                </div>
+                <p class="text-sm text-muted-foreground mb-3">${escHtml(r.message)}</p>
+                <div class="flex items-center gap-4 text-xs text-muted-foreground">
+                  <span class="font-mono">ID: ${r.id}</span>
+                  <span>${ts.toLocaleTimeString()}</span>
+                  <button onclick="const p=this.parentElement.nextElementSibling;p.classList.toggle('hidden');this.textContent=p.classList.contains('hidden')?'View payload':'Hide payload'" class="text-primary hover:underline">View payload</button>
+                </div>
+                <pre class="hidden mt-2 p-3 bg-background rounded text-xs font-mono whitespace-pre-wrap break-all">${escHtml(r.payload_preview || '')}</pre>
+              </div>
+            </div>`;
+    });
+
+    html += `
+          </div>
+        </div>
+      </div>`;
+
+    content.innerHTML = html;
+    lucide.createIcons();
+  } catch (err) {
+    content.innerHTML = `<div class="bg-destructive/10 border border-destructive/30 rounded-lg p-4 text-destructive">Error: ${err.message}</div>`;
+  }
 }
 
 // ── summary ───────────────────────────────────────────────────────────────────
 let summaryChart = null;
 
 async function loadSummary() {
-  tableWrap('summary-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  tableWrap('summary-table-wrap', loadingState());
   const res = await fetch('/api/summary');
   const rows = await res.json();
 
   if (!rows.length) {
-    tableWrap('summary-table-wrap', '<p class="no-data">No data yet — run Seed or Export first.</p>');
+    tableWrap('summary-table-wrap', emptyState('No data yet — run Seed or Export first.'));
     return;
   }
 
-  // Build chart datasets — one dataset per level
   const dayMap = {};
   const levels = [];
   rows.forEach(r => {
@@ -305,13 +616,14 @@ async function loadSummary() {
     if (!levels.includes(r.level)) levels.push(r.level);
   });
   const labels = Object.keys(dayMap).sort();
-  const levelColors = { ERROR:'#dc3545', WARN:'#fd7e14', INFO:'#0d6efd', DEBUG:'#6c757d' };
+  const levelColors = { ERROR:'#ef4444', WARN:'#eab308', INFO:'#3b82f6', DEBUG:'#6b7280' };
 
   const datasets = levels.map(lvl => ({
     label: lvl,
     data: labels.map(d => dayMap[d][lvl] || 0),
-    backgroundColor: levelColors[lvl] || '#adb5bd',
-    borderRadius: 2,
+    backgroundColor: levelColors[lvl] || '#6b7280',
+    borderRadius: 4,
+    borderSkipped: false,
   }));
 
   const ctx = document.getElementById('chart-canvas').getContext('2d');
@@ -321,105 +633,157 @@ async function loadSummary() {
     data: { labels, datasets },
     options: {
       responsive: true,
-      plugins: { legend: { position: 'top' } },
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
+      maintainAspectRatio: false,
+      plugins: { 
+        legend: { position: 'top', labels: { color: 'hsl(var(--muted-foreground))', usePointStyle: true, padding: 20 } },
+        tooltip: { backgroundColor: 'hsl(var(--card))', titleColor: 'hsl(var(--foreground))', borderColor: 'hsl(var(--border))', borderWidth: 1 }
+      },
+      scales: { 
+        x: { stacked: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } }, 
+        y: { stacked: true, beginAtZero: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } } 
+      }
     }
   });
 
-  // Table
-  const thead = `<thead class="table-dark"><tr><th>Year</th><th>Month</th><th>Day</th><th>Level</th><th class="text-end">Count</th></tr></thead>`;
+  const thead = `<thead class="bg-secondary"><tr><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Date</th><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th><th class="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Count</th></tr></thead>`;
   const tbody = rows.map(r =>
-    `<tr><td>${r.year}</td><td>${String(r.month).padStart(2,'0')}</td><td>${String(r.day).padStart(2,'0')}</td>
-     <td>${levelBadge(r.level)}</td><td class="text-end">${r.count.toLocaleString()}</td></tr>`
+    `<tr class="border-b border-border hover:bg-secondary/50 transition-colors"><td class="px-4 py-3 text-sm">${r.year}-${String(r.month).padStart(2,'0')}-${String(r.day).padStart(2,'0')}</td><td class="px-4 py-3">${levelBadge(r.level)}</td><td class="px-4 py-3 text-right text-sm font-mono">${Number(r.count).toLocaleString()}</td></tr>`
   ).join('');
-  tableWrap('summary-table-wrap',
-    `<div class="table-responsive"><table class="table table-sm table-hover table-striped">
-      ${thead}<tbody>${tbody}</tbody></table></div>`);
+  tableWrap('summary-table-wrap', `<div class="rounded-lg border border-border overflow-hidden"><table class="w-full">${thead}<tbody>${tbody}</tbody></table></div>`);
 }
 
 // ── errors by service ─────────────────────────────────────────────────────────
 async function loadErrors() {
-  tableWrap('errors-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  tableWrap('errors-table-wrap', loadingState());
   const res = await fetch('/api/errors');
   const rows = await res.json();
 
   if (!rows.length) {
-    tableWrap('errors-table-wrap', '<p class="no-data">No error/warn records found.</p>');
+    tableWrap('errors-table-wrap', emptyState('No error/warn records found.'));
     return;
   }
 
-  const thead = `<thead class="table-dark"><tr><th>Service</th><th>Level</th><th class="text-end">Count</th></tr></thead>`;
+  const thead = `<thead class="bg-secondary"><tr><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Service</th><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th><th class="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Count</th></tr></thead>`;
   const tbody = rows.map(r =>
-    `<tr><td>${r.service}</td><td>${levelBadge(r.level)}</td><td class="text-end">${r.count.toLocaleString()}</td></tr>`
+    `<tr class="border-b border-border hover:bg-secondary/50 transition-colors"><td class="px-4 py-3 text-sm font-medium">${r.service}</td><td class="px-4 py-3">${levelBadge(r.level)}</td><td class="px-4 py-3 text-right text-sm font-mono">${Number(r.count).toLocaleString()}</td></tr>`
   ).join('');
-  tableWrap('errors-table-wrap',
-    `<div class="table-responsive"><table class="table table-sm table-hover table-striped">
-      ${thead}<tbody>${tbody}</tbody></table></div>`);
+  tableWrap('errors-table-wrap', `<div class="rounded-lg border border-border overflow-hidden"><table class="w-full">${thead}<tbody>${tbody}</tbody></table></div>`);
 }
 
 // ── recent ────────────────────────────────────────────────────────────────────
 async function loadRecent() {
   const n = document.getElementById('recent-n').value || 20;
-  tableWrap('recent-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  tableWrap('recent-table-wrap', loadingState());
   const res = await fetch(`/api/recent?n=${n}`);
   renderLogTable('recent-table-wrap', await res.json());
 }
 
 // ── trace ─────────────────────────────────────────────────────────────────────
+let recentTraces = [];
+
 async function loadTrace() {
   const id = document.getElementById('trace-id').value.trim();
   if (!id) return;
-  tableWrap('trace-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
+  
+  tableWrap('trace-table-wrap', loadingState());
   const res = await fetch(`/api/trace?id=${encodeURIComponent(id)}`);
-  renderLogTable('trace-table-wrap', await res.json());
+  const data = await res.json();
+  
+  if (!recentTraces.includes(id)) {
+    recentTraces.unshift(id);
+    if (recentTraces.length > 5) recentTraces.pop();
+    updateRecentTracesUI();
+  }
+  
+  renderLogTable('trace-table-wrap', data);
+}
+
+function updateRecentTracesUI() {
+  if (recentTraces.length === 0) {
+    document.getElementById('trace-recent-list').innerHTML = '';
+    return;
+  }
+  document.getElementById('trace-recent-list').innerHTML = `
+    <div class="flex items-center gap-2 text-sm text-muted-foreground mb-2">
+      <span>Recent traces:</span>
+      ${recentTraces.map(t => `
+        <button onclick="document.getElementById('trace-id').value='${t}';loadTrace()" 
+                class="px-2 py-1 rounded bg-secondary hover:bg-accent text-xs font-mono transition-colors">
+          ${t}
+        </button>
+      `).join('')}
+    </div>
+  `;
 }
 
 // ── col search ────────────────────────────────────────────────────────────────
 async function loadCol() {
-  const column = document.getElementById('col-column').value;
-  const value  = document.getElementById('col-value').value.trim();
-  const limit  = document.getElementById('col-limit').value || 100;
-  const like   = document.getElementById('col-like').checked;
+  const column  = document.getElementById('col-column').value;
+  const value   = document.getElementById('col-value').value.trim();
+  const limit   = document.getElementById('col-limit').value || '';
+  const like    = document.getElementById('col-like').checked;
+  const regex   = document.getElementById('col-regex').checked;
+  const from    = document.getElementById('col-from').value;
+  const to      = document.getElementById('col-to').value;
+  const extract = document.getElementById('col-extract').value.trim();
   if (!value) return;
 
-  tableWrap('col-table-wrap', `<div class="text-center py-4">${spinner()}</div>`);
-  const url = `/api/col?column=${encodeURIComponent(column)}&value=${encodeURIComponent(value)}&limit=${limit}&like=${like}`;
-  const res = await fetch(url);
+  tableWrap('col-table-wrap', loadingState());
+  const params = new URLSearchParams({ column, value, like, regex });
+  if (limit) params.set('limit', limit);
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  if (extract) params.set('extract', extract);
+
+  const res = await fetch(`/api/col?${params}`);
   const data = await res.json();
   if (data.error) {
-    tableWrap('col-table-wrap', `<div class="alert alert-danger">${data.error}</div>`);
+    tableWrap('col-table-wrap', `<div class="bg-destructive/10 border border-destructive/30 rounded-lg p-4 text-destructive">${data.error}</div>`);
     return;
   }
-  renderLogTable('col-table-wrap', data);
+  renderLogTable('col-table-wrap', data, !!extract);
 }
 
 // ── shared log table renderer ─────────────────────────────────────────────────
-function renderLogTable(wrapId, rows) {
+function renderLogTable(wrapId, rows, hasExtract) {
   if (!rows.length) {
-    tableWrap(wrapId, '<p class="no-data">No records found.</p>');
+    tableWrap(wrapId, emptyState('No records found.'));
     return;
   }
-  const thead = `<thead class="table-dark"><tr>
-    <th>ID</th><th>Timestamp</th><th>Level</th><th>Service</th>
-    <th>Message</th><th>Trace ID</th><th>Payload</th></tr></thead>`;
+  const extractCol = hasExtract
+    ? `<th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Extracted</th>`
+    : '';
+  const thead = `<thead class="bg-secondary"><tr>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">ID</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Timestamp</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Service</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Message</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Trace ID</th>
+    ${extractCol}
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Payload</th>
+  </tr></thead>`;
   const tbody = rows.map(r => {
     const pay = r.payload_preview || '';
-    return `<tr>
-      <td>${r.id}</td>
-      <td style="white-space:nowrap">${r.timestamp}</td>
-      <td>${levelBadge(r.level)}</td>
-      <td>${r.service}</td>
-      <td>${escHtml(r.message)}</td>
-      <td><code style="font-size:.75rem">${r.trace_id}</code></td>
-      <td class="payload-cell" onclick="showPayload(${JSON.stringify(pay)})" title="Click to expand">${escHtml(pay)}</td>
+    const extractCell = hasExtract
+      ? `<td class="px-3 py-3 font-mono text-xs text-primary">${escHtml(r.extracted_value || '—')}</td>`
+      : '';
+    return `<tr class="border-b border-border hover:bg-secondary/50 transition-colors text-sm">
+      <td class="px-3 py-3 font-mono text-xs">${r.id}</td>
+      <td class="px-3 py-3 whitespace-nowrap text-xs text-muted-foreground">${r.timestamp}</td>
+      <td class="px-3 py-3">${levelBadge(r.level)}</td>
+      <td class="px-3 py-3">${escHtml(r.service)}</td>
+      <td class="px-3 py-3 max-w-xs truncate" title="${escHtml(r.message)}">${escHtml(r.message)}</td>
+      <td class="px-3 py-3 font-mono text-xs cursor-pointer hover:text-primary" onclick="showTraceDetail('${escJs(r.trace_id)}')" title="View trace details">${escHtml(r.trace_id)}</td>
+      ${extractCell}
+      <td class="px-3 py-3 max-w-xs truncate cursor-pointer text-muted-foreground hover:text-foreground" onclick="showPayload('${escJs(pay)}')" title="Click to expand">${escHtml(pay)}</td>
     </tr>`;
   }).join('');
-  tableWrap(wrapId,
-    `<p class="text-secondary small mb-1">${rows.length.toLocaleString()} record(s)</p>
-     <div class="table-responsive">
-       <table class="table table-sm table-hover table-striped">
-         ${thead}<tbody>${tbody}</tbody>
-       </table></div>`);
+  tableWrap(wrapId, `
+    <p class="text-sm text-muted-foreground">${rows.length.toLocaleString()} record(s)</p>
+    <div class="rounded-lg border border-border overflow-hidden">
+      <table class="w-full">${thead}<tbody>${tbody}</tbody></table>
+    </div>`);
 }
 
 function escHtml(s) {
@@ -428,18 +792,31 @@ function escHtml(s) {
     .replace(/"/g,'&quot;');
 }
 
+function escJs(s) {
+  return String(s)
+    .replace(/&/g,'&amp;')
+    .replace(/"/g,'&quot;')
+    .replace(/\\/g,'\\\\')
+    .replace(/'/g,"\\'")
+    .replace(/\n/g,'\\n')
+    .replace(/\r/g,'\\r');
+}
+
 // ── seed ──────────────────────────────────────────────────────────────────────
 function runSeed() {
   document.getElementById('btn-seed').disabled = true;
-  const wrap = document.getElementById('seed-progress-wrap');
-  wrap.classList.remove('d-none');
-  const bar  = document.getElementById('seed-bar');
-  const log  = document.getElementById('seed-sse-log');
-  bar.style.width = '0%'; bar.textContent = '0%';
+  document.getElementById('seed-progress-wrap').classList.remove('hidden');
+  const bar = document.getElementById('seed-bar');
+  const pct = document.getElementById('seed-pct');
+  const lbl = document.getElementById('seed-label');
+  const log = document.getElementById('seed-sse-log');
+  bar.style.width = '0%';
+  bar.classList.remove('bg-green-500');
+  pct.textContent = '0%';
+  lbl.textContent = 'Generating records...';
   log.textContent = '';
 
   const es = new EventSource('/api/seed');
-
   es.onmessage = e => {
     const d = JSON.parse(e.data);
     const line = document.createElement('div');
@@ -449,45 +826,39 @@ function runSeed() {
 
     if (d.type === 'progress') {
       bar.style.width = d.pct + '%';
-      bar.textContent = d.pct + '%';
+      pct.textContent = d.pct + '%';
     } else if (d.type === 'done') {
       bar.style.width = '100%';
-      bar.textContent = '100% — done in ' + d.elapsed;
-      bar.classList.remove('progress-bar-animated');
+      bar.classList.add('bg-green-500');
+      pct.textContent = '100%';
+      lbl.textContent = `Done in ${d.elapsed}`;
       es.close();
       document.getElementById('btn-seed').disabled = false;
-      // Reload summary so user can immediately see the new data
-      setTimeout(() => {
-        document.querySelector('[data-section="summary"]').click();
-      }, 800);
+      setTimeout(() => document.querySelector('[data-section="summary"]').click(), 800);
     } else if (d.type === 'error') {
-      bar.classList.add('bg-danger');
-      bar.textContent = 'Error';
+      bar.classList.add('bg-red-500');
+      lbl.textContent = 'Error: ' + d.message;
       es.close();
       document.getElementById('btn-seed').disabled = false;
     }
   };
-
-  es.onerror = () => {
-    es.close();
-    document.getElementById('btn-seed').disabled = false;
-  };
+  es.onerror = () => { es.close(); document.getElementById('btn-seed').disabled = false; };
 }
 
 // ── seed-db ───────────────────────────────────────────────────────────────────
 function runSeedDB() {
   document.getElementById('btn-seeddb').disabled = true;
-  const wrap = document.getElementById('seeddb-progress-wrap');
-  wrap.classList.remove('d-none');
-  const bar  = document.getElementById('seeddb-bar');
-  const log  = document.getElementById('seeddb-sse-log');
-  bar.style.width = '0%'; bar.textContent = '0%';
-  bar.classList.remove('bg-danger');
-  bar.classList.add('bg-success', 'progress-bar-animated');
+  document.getElementById('seeddb-progress-wrap').classList.remove('hidden');
+  const bar = document.getElementById('seeddb-bar');
+  const pct = document.getElementById('seeddb-pct');
+  const lbl = document.getElementById('seeddb-label');
+  const log = document.getElementById('seeddb-sse-log');
+  bar.style.width = '0%';
+  pct.textContent = '0%';
+  lbl.textContent = 'Inserting records...';
   log.textContent = '';
 
   const es = new EventSource('/api/seed-db');
-
   es.onmessage = e => {
     const d = JSON.parse(e.data);
     const line = document.createElement('div');
@@ -497,51 +868,48 @@ function runSeedDB() {
 
     if (d.type === 'progress') {
       bar.style.width = d.pct + '%';
-      bar.textContent = d.pct + '%  (' + d.done.toLocaleString() + ' / ' + d.total.toLocaleString() + ')';
+      pct.textContent = d.pct + '%';
+      lbl.textContent = `${d.done.toLocaleString()} / ${d.total.toLocaleString()}`;
     } else if (d.type === 'done') {
       bar.style.width = '100%';
-      bar.textContent = '100% — done in ' + d.elapsed;
-      bar.classList.remove('progress-bar-animated');
+      bar.classList.add('bg-green-500');
+      pct.textContent = '100%';
+      lbl.textContent = `Done in ${d.elapsed}`;
       es.close();
       document.getElementById('btn-seeddb').disabled = false;
     } else if (d.type === 'error') {
-      bar.classList.remove('bg-success');
-      bar.classList.add('bg-danger');
-      bar.textContent = 'Error';
+      bar.classList.add('bg-red-500');
+      lbl.textContent = 'Error: ' + d.message;
       es.close();
       document.getElementById('btn-seeddb').disabled = false;
     }
   };
-
-  es.onerror = () => {
-    es.close();
-    document.getElementById('btn-seeddb').disabled = false;
-  };
+  es.onerror = () => { es.close(); document.getElementById('btn-seeddb').disabled = false; };
 }
 
-// Show the configured DSN (redacted password) when the section is first opened
+// Fetch config for DSN display
 fetch('/api/config').then(r => r.ok ? r.json() : null).then(cfg => {
   if (cfg && cfg.postgres_dsn) {
-    // Redact password: postgres://user:PASS@host → postgres://user:***@host
     const dsn = cfg.postgres_dsn.replace(/:([^:@]+)@/, ':***@');
     document.getElementById('seeddb-dsn').textContent = dsn;
   }
 }).catch(() => {});
 
-// ── export ────────────────────────────────────────────────────────────────────
+// ── export ───────────────────────────────────────────────────────────────────
 function runExport() {
   const mode = document.querySelector('input[name="exp-mode"]:checked').value;
   document.getElementById('btn-export').disabled = true;
-
-  const wrap = document.getElementById('export-progress-wrap');
-  wrap.classList.remove('d-none');
-  const bar  = document.getElementById('export-bar');
-  const log  = document.getElementById('export-sse-log');
-  bar.style.width = '100%'; bar.textContent = 'Running…';
+  document.getElementById('export-progress-wrap').classList.remove('hidden');
+  const bar = document.getElementById('export-bar');
+  const rows = document.getElementById('export-rows');
+  const lbl = document.getElementById('export-label');
+  const log = document.getElementById('export-sse-log');
+  bar.style.width = '100%';
+  rows.textContent = '0 rows';
+  lbl.textContent = 'Exporting records...';
   log.textContent = '';
 
   const es = new EventSource(`/api/export?mode=${mode}`);
-
   es.onmessage = e => {
     const d = JSON.parse(e.data);
     const line = document.createElement('div');
@@ -550,27 +918,23 @@ function runExport() {
     log.scrollTop = log.scrollHeight;
 
     if (d.type === 'progress') {
-      bar.textContent = `${d.done.toLocaleString()} rows exported…`;
+      rows.textContent = `${d.done.toLocaleString()} rows`;
     } else if (d.type === 'done') {
-      bar.textContent = 'Done — ' + d.elapsed;
-      bar.classList.remove('progress-bar-animated');
+      bar.classList.remove('animate-pulse');
+      lbl.textContent = `Done in ${d.elapsed}`;
       es.close();
       document.getElementById('btn-export').disabled = false;
     } else if (d.type === 'error') {
-      bar.classList.add('bg-danger');
-      bar.textContent = 'Error: ' + d.message;
+      bar.classList.add('bg-red-500');
+      lbl.textContent = 'Error: ' + d.message;
       es.close();
       document.getElementById('btn-export').disabled = false;
     }
   };
-
-  es.onerror = () => {
-    es.close();
-    document.getElementById('btn-export').disabled = false;
-  };
+  es.onerror = () => { es.close(); document.getElementById('btn-export').disabled = false; };
 }
 
-// auto-load summary on first open
+// Auto-load summary
 loadSummary();
 document.querySelector('[data-section="summary"]').dataset.loaded = '1';
 </script>
