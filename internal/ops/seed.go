@@ -6,7 +6,6 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/binary"
-	"fmt"
 	"math/rand"
 	"os"
 	"strconv"
@@ -19,24 +18,9 @@ import (
 
 const SeedTotal = 1_000_000
 
-// RunSeed writes SeedTotal synthetic log records to cfg.OutputDir, calling
-// onProgress after every 10 000 records. onProgress may be nil.
+// RunSeed writes SeedTotal synthetic web-log records to cfg.OutputDir,
+// calling onProgress after every 10 000 records. onProgress may be nil.
 func RunSeed(ctx context.Context, cfg *config.Config, onProgress func(done, total int64)) error {
-	levels := []string{"DEBUG", "INFO", "INFO", "INFO", "WARN", "ERROR"}
-	services := []string{
-		"api-gateway",
-		"api-gateway",
-		"api-gateway",
-		"auth-service",
-		"auth-service",
-		"payment-service",
-		"payment-service",
-		"notification-service",
-		"user-service",
-		"search-service",
-		"inventory-service",
-	}
-
 	rng := rand.New(rand.NewSource(seedValue()))
 	now := time.Now().UTC()
 
@@ -56,18 +40,6 @@ func RunSeed(ctx context.Context, cfg *config.Config, onProgress func(done, tota
 			}
 		}
 
-		svc := services[rng.Intn(len(services))]
-		lvl := levels[rng.Intn(len(levels))]
-
-		if svc == "payment-service" || svc == "notification-service" {
-			switch rng.Intn(10) {
-			case 0, 1, 2:
-				lvl = "WARN"
-			case 3:
-				lvl = "ERROR"
-			}
-		}
-
 		var ts time.Time
 		if rng.Intn(100) < 15 {
 			ts = lastTS.Add(time.Duration(rng.Intn(2500)) * time.Millisecond)
@@ -79,15 +51,7 @@ func RunSeed(ctx context.Context, cfg *config.Config, onProgress func(done, tota
 		}
 		lastTS = ts
 
-		batch = append(batch, models.LogRecord{
-			ID:        int64(i),
-			Level:     lvl,
-			Service:   svc,
-			Message:   randomMessage(rng, svc, lvl),
-			TraceID:   fmt.Sprintf("trace-%08x", rng.Uint32()),
-			CreatedAt: ts,
-			Payload:   sharedXMLPayload(rng, i, svc, lvl, ts),
-		})
+		batch = append(batch, GenerateWebLog(rng, int64(i), ts))
 
 		if len(batch) == 100 {
 			if err := pw.WriteBatch(batch); err != nil {
@@ -127,54 +91,4 @@ func seedValue() int64 {
 		return int64(binary.LittleEndian.Uint64(b[:]))
 	}
 	return time.Now().UnixNano()
-}
-
-func randomMessage(rng *rand.Rand, service, level string) string {
-	type endpoint struct {
-		method string
-		path   string
-	}
-	endpoints := []endpoint{
-		{"GET", "/healthz"},
-		{"GET", "/readyz"},
-		{"GET", "/v1/users/me"},
-		{"GET", "/v1/orders"},
-		{"POST", "/v1/login"},
-		{"POST", "/v1/payments/charge"},
-		{"POST", "/v1/notifications/send"},
-		{"PUT", "/v1/users/profile"},
-		{"DELETE", "/v1/sessions/current"},
-	}
-	ep := endpoints[rng.Intn(len(endpoints))]
-
-	switch level {
-	case "ERROR":
-		errs := []string{
-			"timeout talking to upstream",
-			"connection reset by peer",
-			"unexpected EOF from upstream",
-			"failed to decode response payload",
-			"db transaction aborted",
-			"circuit breaker open",
-		}
-		return fmt.Sprintf("%s %s failed in %s: %s", ep.method, ep.path, service, errs[rng.Intn(len(errs))])
-	case "WARN":
-		warns := []string{
-			"rate limit exceeded",
-			"retrying after transient error",
-			"slow query detected",
-			"cache miss spike",
-			"upstream latency elevated",
-		}
-		return fmt.Sprintf("%s %s warning in %s: %s", ep.method, ep.path, service, warns[rng.Intn(len(warns))])
-	default:
-		infos := []string{
-			"request processed",
-			"db query completed",
-			"cache warmed",
-			"configuration reloaded",
-			"background job completed",
-		}
-		return fmt.Sprintf("%s %s %s (%s)", ep.method, ep.path, infos[rng.Intn(len(infos))], service)
-	}
 }

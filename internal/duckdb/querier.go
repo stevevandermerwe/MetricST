@@ -11,6 +11,8 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	_ "github.com/marcboeker/go-duckdb" // registers the "duckdb" driver
@@ -31,9 +33,25 @@ func Open() (*sql.DB, error) {
 
 // ── Tabwriter output wrappers (used by the CLI) ───────────────────────────────
 
+const (
+	logRowHeader = "WEB_LOG_ID\tTIMESTAMP\tLEVEL\tPAGE\tSERVER\tSTATUS\tERROR\tROW_DATA (preview)"
+	logRowSep    = "----------\t---------\t-----\t----\t------\t------\t-----\t------------------"
+)
+
+// formatLogRowLine renders the common tabwriter-delimited column set shared
+// by SearchByCorrelationID, RecentErrors, and SearchByColumn.
+func formatLogRowLine(r LogRow) string {
+	status := "-"
+	if r.ResponseStatus != nil {
+		status = strconv.FormatInt(*r.ResponseStatus, 10)
+	}
+	return fmt.Sprintf("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
+		r.WebLogID, r.Timestamp, r.Level, r.Page, r.ServerName, status, r.ErrorMessage, r.RowDataPreview)
+}
+
 // SummaryByDayAndLevel prints record counts grouped by (year, month, day, level).
 func SummaryByDayAndLevel(ctx context.Context, db *sql.DB, baseDir string, out io.Writer) error {
-	rows, err := QuerySummary(ctx, db, baseDir)
+	rows, err := QuerySummary(ctx, db, baseDir, "", "")
 	if err != nil {
 		return err
 	}
@@ -47,75 +65,91 @@ func SummaryByDayAndLevel(ctx context.Context, db *sql.DB, baseDir string, out i
 	return tw.Flush()
 }
 
-// ErrorsByService prints the top 20 services by error/warn volume.
-func ErrorsByService(ctx context.Context, db *sql.DB, baseDir string, out io.Writer) error {
-	rows, err := QueryErrorsByService(ctx, db, baseDir)
+// ErrorsByPage prints the top 20 pages by problem-call volume.
+func ErrorsByPage(ctx context.Context, db *sql.DB, baseDir string, out io.Writer) error {
+	rows, err := QueryErrorsByPage(ctx, db, baseDir, "", "")
 	if err != nil {
 		return err
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SERVICE\tLEVEL\tCOUNT")
-	fmt.Fprintln(tw, "-------\t-----\t-----")
+	fmt.Fprintln(tw, "PAGE\tLEVEL\tCOUNT")
+	fmt.Fprintln(tw, "----\t-----\t-----")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%d\n", r.Service, r.Level, r.Count)
+		fmt.Fprintf(tw, "%s\t%s\t%d\n", r.Page, r.Level, r.Count)
 	}
 	return tw.Flush()
 }
 
-// SearchByTraceID prints every log record that shares the given trace ID.
-func SearchByTraceID(ctx context.Context, db *sql.DB, baseDir, traceID string, out io.Writer) error {
-	rows, err := QueryByTraceID(ctx, db, baseDir, traceID)
+// SearchByCorrelationID prints every web-log record that shares the given
+// correlation ID.
+func SearchByCorrelationID(ctx context.Context, db *sql.DB, baseDir, correlationID string, out io.Writer) error {
+	rows, err := QueryByCorrelationID(ctx, db, baseDir, correlationID)
 	if err != nil {
 		return err
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTIMESTAMP\tLEVEL\tSERVICE\tMESSAGE\tPAYLOAD (first 80 chars)")
-	fmt.Fprintln(tw, "--\t---------\t-----\t-------\t-------\t------------------------")
+	fmt.Fprintln(tw, logRowHeader)
+	fmt.Fprintln(tw, logRowSep)
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-			r.ID, r.Timestamp, r.Level, r.Service, r.Message, r.PayloadPreview)
+		fmt.Fprintln(tw, formatLogRowLine(r))
 	}
 	tw.Flush()
 	if len(rows) == 0 {
-		fmt.Fprintf(out, "(no records found for trace_id=%q)\n", traceID)
+		fmt.Fprintf(out, "(no records found for correlation_id=%q)\n", correlationID)
 	}
 	return nil
 }
 
-// RecentErrors returns the most recent error and warn records.
+// RecentErrors returns the most recent problem records (failing status or a
+// populated error message).
 func RecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit int, out io.Writer) error {
-	rows, err := QueryRecentErrors(ctx, db, baseDir, limit)
+	rows, err := QueryRecentErrors(ctx, db, baseDir, limit, "", "")
 	if err != nil {
 		return err
 	}
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTIMESTAMP\tLEVEL\tSERVICE\tMESSAGE\tPAYLOAD (first 80 chars)")
-	fmt.Fprintln(tw, "--\t---------\t-----\t-------\t-------\t------------------------")
+	fmt.Fprintln(tw, logRowHeader)
+	fmt.Fprintln(tw, logRowSep)
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-			r.ID, r.Timestamp, r.Level, r.Service, r.Message, r.PayloadPreview)
+		fmt.Fprintln(tw, formatLogRowLine(r))
 	}
 	return tw.Flush()
 }
 
-// SearchByColumn runs a column/payload search and prints the results.
+// SearchByColumn runs a column/row-data search and prints the results.
 func SearchByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuery, out io.Writer) error {
 	rows, err := QueryByColumn(ctx, db, baseDir, q)
 	if err != nil {
 		return err
 	}
 
-	// Describe the search mode.
-	op := "="
-	switch {
-	case q.UseRegex:
-		op = "regexp"
-	case q.UseLike:
-		op = "ILIKE"
+	// Describe the search mode: each condition rendered as "column op value",
+	// joined by " AND ".
+	descs := make([]string, len(q.Conditions))
+	for i, c := range q.Conditions {
+		op := "="
+		switch c.Operator {
+		case OpNe:
+			op = "!="
+		case OpLike:
+			op = "ILIKE"
+		case OpRegex:
+			op = "regexp"
+		case OpGt:
+			op = ">"
+		case OpGte:
+			op = ">="
+		case OpLt:
+			op = "<"
+		case OpLte:
+			op = "<="
+		}
+		descs[i] = fmt.Sprintf("%s %s %q", c.Column, op, c.Value)
 	}
+	conditionDesc := strings.Join(descs, " AND ")
 
 	extractNote := ""
 	if q.ExtractField != "" {
@@ -128,12 +162,12 @@ func SearchByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQue
 	}
 
 	// Header
-	header := "ID\tTIMESTAMP\tLEVEL\tSERVICE\tMESSAGE\tTRACE_ID\tPAYLOAD (first 200 chars)"
+	header := logRowHeader
 	if q.ExtractField != "" {
 		header += "\tEXTRACTED"
 	}
 	fmt.Fprintln(out, header)
-	sep := "--\t---------\t-----\t-------\t-------\t--------\t-------------------------"
+	sep := logRowSep
 	if q.ExtractField != "" {
 		sep += "\t---------"
 	}
@@ -141,8 +175,7 @@ func SearchByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQue
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, r := range rows {
-		line := fmt.Sprintf("%d\t%s\t%s\t%s\t%s\t%s\t%s",
-			r.ID, r.Timestamp, r.Level, r.Service, r.Message, r.TraceID, r.PayloadPreview)
+		line := formatLogRowLine(r)
 		if q.ExtractField != "" {
 			line += fmt.Sprintf("\t%s", r.ExtractedValue)
 		}
@@ -151,13 +184,13 @@ func SearchByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQue
 	tw.Flush()
 
 	if len(rows) == 0 {
-		fmt.Fprintf(out, "(no records found where %s %s %q", q.Column, op, q.Value)
+		fmt.Fprintf(out, "(no records found where %s", conditionDesc)
 		if rangeNote != "" {
 			fmt.Fprint(out, rangeNote)
 		}
 		fmt.Fprintln(out, ")")
 	} else {
-		fmt.Fprintf(out, "\n%d record(s) found  (column %s %s %q", len(rows), q.Column, op, q.Value)
+		fmt.Fprintf(out, "\n%d record(s) found  (%s", len(rows), conditionDesc)
 		if rangeNote != "" {
 			fmt.Fprint(out, rangeNote)
 		}

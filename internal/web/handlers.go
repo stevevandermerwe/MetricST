@@ -29,7 +29,7 @@ func writeJSONError(w http.ResponseWriter, code int, msg string) {
 // noDataResponse is returned when the data directory is empty.
 var noDataSummary = []duckdb.SummaryRow{}
 var noDataLog = []duckdb.LogRow{}
-var noDataErrors = []duckdb.ServiceErrorRow{}
+var noDataErrors = []duckdb.PageErrorRow{}
 
 // ── JSON handlers ─────────────────────────────────────────────────────────────
 
@@ -42,7 +42,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GET /api/summary
+// GET /api/summary?from=&to=
+// from/to accept either a bare date (YYYY-MM-DD) or a full timestamp
+// (RFC3339), letting the UI request whole-day ranges or precise presets
+// like "last 1 hour".
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	if !duckdb.HasData(s.cfg.OutputDir) {
 		writeJSON(w, noDataSummary)
@@ -55,7 +58,8 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	rows, err := duckdb.QuerySummary(r.Context(), db, s.cfg.OutputDir)
+	q := r.URL.Query()
+	rows, err := duckdb.QuerySummary(r.Context(), db, s.cfg.OutputDir, q.Get("from"), q.Get("to"))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -66,7 +70,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, rows)
 }
 
-// GET /api/errors
+// GET /api/errors?from=&to=
 func (s *Server) handleErrors(w http.ResponseWriter, r *http.Request) {
 	if !duckdb.HasData(s.cfg.OutputDir) {
 		writeJSON(w, noDataErrors)
@@ -79,7 +83,8 @@ func (s *Server) handleErrors(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	rows, err := duckdb.QueryErrorsByService(r.Context(), db, s.cfg.OutputDir)
+	q := r.URL.Query()
+	rows, err := duckdb.QueryErrorsByPage(r.Context(), db, s.cfg.OutputDir, q.Get("from"), q.Get("to"))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -90,10 +95,11 @@ func (s *Server) handleErrors(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, rows)
 }
 
-// GET /api/recent?n=N   (default 20)
+// GET /api/recent?n=N&from=&to=   (default N=20)
 func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	limit := 20
-	if v := r.URL.Query().Get("n"); v != "" {
+	if v := q.Get("n"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			limit = n
 		}
@@ -110,7 +116,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	rows, err := duckdb.QueryRecentErrors(r.Context(), db, s.cfg.OutputDir, limit)
+	rows, err := duckdb.QueryRecentErrors(r.Context(), db, s.cfg.OutputDir, limit, q.Get("from"), q.Get("to"))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -121,10 +127,10 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, rows)
 }
 
-// GET /api/trace?id=<traceID>
-func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request) {
-	traceID := r.URL.Query().Get("id")
-	if traceID == "" {
+// GET /api/correlation?id=<correlationID>
+func (s *Server) handleCorrelation(w http.ResponseWriter, r *http.Request) {
+	correlationID := r.URL.Query().Get("id")
+	if correlationID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing query parameter: id")
 		return
 	}
@@ -140,7 +146,7 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request) {
 	}
 	defer db.Close()
 
-	rows, err := duckdb.QueryByTraceID(r.Context(), db, s.cfg.OutputDir, traceID)
+	rows, err := duckdb.QueryByCorrelationID(r.Context(), db, s.cfg.OutputDir, correlationID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -151,13 +157,21 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, rows)
 }
 
-// GET /api/col?column=X&value=Y&like=true&limit=100
+// GET /api/col?conditions=<json array of {column,operator,value}>&limit=100&from=&to=&extract=
 func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	column := q.Get("column")
-	value := q.Get("value")
-	if column == "" || value == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing query parameters: column and value are required")
+	conditionsRaw := q.Get("conditions")
+	if conditionsRaw == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing query parameter: conditions")
+		return
+	}
+	var conditions []duckdb.Condition
+	if err := json.Unmarshal([]byte(conditionsRaw), &conditions); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid conditions JSON: "+err.Error())
+		return
+	}
+	if len(conditions) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "at least one condition is required")
 		return
 	}
 
@@ -167,8 +181,6 @@ func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	useLike := q.Get("like") == "true"
-	useRegex := q.Get("regex") == "true"
 	fromDate := q.Get("from")
 	toDate := q.Get("to")
 	extractField := q.Get("extract")
@@ -185,11 +197,8 @@ func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 	defer db.Close()
 
 	rows, err := duckdb.QueryByColumn(r.Context(), db, s.cfg.OutputDir, duckdb.ColumnQuery{
-		Column:       column,
-		Value:        value,
+		Conditions:   conditions,
 		Limit:        limit,
-		UseLike:      useLike,
-		UseRegex:     useRegex,
 		FromDate:     fromDate,
 		ToDate:       toDate,
 		ExtractField: extractField,
@@ -202,6 +211,42 @@ func (s *Server) handleCol(w http.ResponseWriter, r *http.Request) {
 		rows = noDataLog
 	}
 	writeJSON(w, rows)
+}
+
+// GET /api/field?id=<web_log_id>&column=row_data|stack_trace|sbs_responses
+// Returns the full, untruncated value of a large text column for one record
+// (list queries only return a truncated preview of these columns).
+func (s *Server) handleField(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	idStr := q.Get("id")
+	column := q.Get("column")
+	if idStr == "" || column == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing query parameters: id and column are required")
+		return
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "id must be an integer")
+		return
+	}
+
+	if !duckdb.HasData(s.cfg.OutputDir) {
+		writeJSON(w, map[string]string{"value": ""})
+		return
+	}
+	db, err := duckdb.Open()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer db.Close()
+
+	value, err := duckdb.QueryFieldByID(r.Context(), db, s.cfg.OutputDir, id, column)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"value": value})
 }
 
 // ── SSE helpers ───────────────────────────────────────────────────────────────
@@ -311,6 +356,45 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	err := ops.RunExport(r.Context(), s.cfg, mode, func(done int64) {
+		sseFlush(w, f, map[string]any{
+			"type": "progress",
+			"done": done,
+		})
+	})
+
+	if err != nil {
+		sseFlush(w, f, map[string]any{"type": "error", "message": err.Error()})
+		return
+	}
+	sseFlush(w, f, map[string]any{
+		"type":    "done",
+		"elapsed": time.Since(start).Round(time.Millisecond).String(),
+	})
+}
+
+// GET /api/import?path=<path-to-csv>
+// Streams SSE progress events while importing a WebLogs-shaped CSV file directly into Parquet.
+func (s *Server) handleImportCSV(w http.ResponseWriter, r *http.Request) {
+	f, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		http.Error(w, "missing query parameter: path", http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	start := time.Now()
+
+	err := ops.RunImportCSV(r.Context(), s.cfg, path, func(done int64) {
 		sseFlush(w, f, map[string]any{
 			"type": "progress",
 			"done": done,

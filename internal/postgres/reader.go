@@ -1,5 +1,6 @@
-// Package postgres provides helpers for reading log records from PostgreSQL
-// using efficient keyset pagination (avoids the performance cliff of OFFSET).
+// Package postgres provides helpers for reading web-log records from
+// PostgreSQL using efficient keyset pagination (avoids the performance
+// cliff of OFFSET).
 package postgres
 
 import (
@@ -14,8 +15,8 @@ import (
 // Return a non-nil error to abort the export.
 type BatchFn func(batch []models.LogRecord) error
 
-// ReadAllBatched performs a full export of app_logs, reading batchSize rows at a
-// time via keyset pagination (WHERE id > lastSeen ORDER BY id LIMIT batchSize).
+// ReadAllBatched performs a full export of web_logs, reading batchSize rows at a
+// time via keyset pagination (WHERE web_log_id > lastSeen ORDER BY web_log_id LIMIT batchSize).
 //
 // fn is called synchronously for each batch; records are not accumulated in
 // memory beyond one batch at a time.
@@ -26,8 +27,8 @@ func ReadAllBatched(ctx context.Context, db *sql.DB, batchSize int, fn BatchFn) 
 	return readBatched(ctx, db, 0, batchSize, fn)
 }
 
-// ReadIncremental exports only records with id > afterID, using the same keyset
-// strategy as ReadAllBatched.
+// ReadIncremental exports only records with web_log_id > afterID, using the
+// same keyset strategy as ReadAllBatched.
 //
 // Load afterID from your persisted state file before calling this function, and
 // save the returned highWaterID afterwards.
@@ -42,7 +43,7 @@ func readBatched(ctx context.Context, db *sql.DB, afterID int64, batchSize int, 
 	for {
 		batch, maxID, fetchErr := fetchBatch(ctx, db, cursor, batchSize)
 		if fetchErr != nil {
-			return total, highWaterID, fmt.Errorf("postgres: fetch after id=%d: %w", cursor, fetchErr)
+			return total, highWaterID, fmt.Errorf("postgres: fetch after web_log_id=%d: %w", cursor, fetchErr)
 		}
 		if len(batch) == 0 {
 			break
@@ -66,10 +67,14 @@ func readBatched(ctx context.Context, db *sql.DB, afterID int64, batchSize int, 
 }
 
 const fetchQuery = `
-SELECT id, level, service, message, COALESCE(trace_id, ''), created_at, COALESCE(payload, '')
-FROM   app_logs
-WHERE  id > $1
-ORDER  BY id
+SELECT web_log_id, COALESCE(user_id, ''), COALESCE(web_call_id, ''), COALESCE(correlation_id, ''),
+       page, COALESCE(browser, ''), response_status, COALESCE(row_data, ''), COALESCE(error, ''),
+       COALESCE(stack_trace, ''), transferred_ind, transfer_failed_ind, created_on,
+       COALESCE(created_by, ''), COALESCE(server_name, ''), COALESCE(sbs_responses, ''),
+       cleansed_ind, COALESCE(journey_name, ''), step_number, COALESCE(product, ''), compressed_ind
+FROM   web_logs
+WHERE  web_log_id > $1
+ORDER  BY web_log_id
 LIMIT  $2
 `
 
@@ -85,12 +90,18 @@ func fetchBatch(ctx context.Context, db *sql.DB, afterID int64, limit int) ([]mo
 
 	for rows.Next() {
 		var r models.LogRecord
-		if err := rows.Scan(&r.ID, &r.Level, &r.Service, &r.Message, &r.TraceID, &r.CreatedAt, &r.Payload); err != nil {
+		if err := rows.Scan(
+			&r.WebLogID, &r.UserID, &r.WebCallID, &r.CorrelationID,
+			&r.Page, &r.Browser, &r.ResponseStatus, &r.RowData, &r.ErrorMessage,
+			&r.StackTrace, &r.TransferredInd, &r.TransferFailedInd, &r.CreatedOn,
+			&r.CreatedBy, &r.ServerName, &r.SbsResponses,
+			&r.CleansedInd, &r.JourneyName, &r.StepNumber, &r.Product, &r.CompressedInd,
+		); err != nil {
 			return nil, 0, fmt.Errorf("scanning row: %w", err)
 		}
 		records = append(records, r)
-		if r.ID > maxID {
-			maxID = r.ID
+		if r.WebLogID > maxID {
+			maxID = r.WebLogID
 		}
 	}
 

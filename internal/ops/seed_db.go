@@ -29,27 +29,6 @@ func RunSeedDB(ctx context.Context, cfg *config.Config, onProgress func(done, to
 		return fmt.Errorf("creating table: %w", err)
 	}
 
-	levels := []string{"DEBUG", "INFO", "INFO", "INFO", "WARN", "ERROR"}
-	services := []string{
-		"api-gateway",
-		"auth-service",
-		"payment-service",
-		"notification-service",
-		"user-service",
-	}
-	messages := []string{
-		"Request processed successfully",
-		"Database query completed",
-		"Cache miss, fetching from database",
-		"Authentication failed: invalid token",
-		"Payment processing error: timeout",
-		"Retrying connection to upstream",
-		"Configuration reloaded",
-		"Health check passed",
-		"Rate limit exceeded for client",
-		"Connection pool exhausted",
-	}
-
 	rng := rand.New(rand.NewSource(42))
 	now := time.Now().UTC()
 
@@ -59,9 +38,16 @@ func RunSeedDB(ctx context.Context, cfg *config.Config, onProgress func(done, to
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.PrepareContext(ctx,
-		"INSERT INTO app_logs (level, service, message, trace_id, created_at, payload) VALUES ($1, $2, $3, $4, $5, $6)",
-	)
+	const insertSQL = `
+		INSERT INTO web_logs (
+			user_id, web_call_id, correlation_id, page, browser, response_status,
+			row_data, error, stack_trace, transferred_ind, transfer_failed_ind,
+			created_on, created_by, server_name, sbs_responses, cleansed_ind,
+			journey_name, step_number, product, compressed_ind
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+	`
+
+	stmt, err := tx.PrepareContext(ctx, insertSQL)
 	if err != nil {
 		return fmt.Errorf("preparing statement: %w", err)
 	}
@@ -79,10 +65,14 @@ func RunSeedDB(ctx context.Context, cfg *config.Config, onProgress func(done, to
 
 		offset := time.Duration(rng.Intn(30*24)) * time.Hour
 		ts := now.Add(-offset)
-		svc := services[rng.Intn(len(services))]
-		lvl := levels[rng.Intn(len(levels))]
+		rec := GenerateWebLog(rng, int64(i), ts)
 
-		_, err := stmt.ExecContext(ctx, lvl, svc, messages[rng.Intn(len(messages))], fmt.Sprintf("trace-%08x", rng.Uint32()), ts, sharedXMLPayload(rng, i, svc, lvl, ts))
+		_, err := stmt.ExecContext(ctx,
+			rec.UserID, rec.WebCallID, rec.CorrelationID, rec.Page, rec.Browser, rec.ResponseStatus,
+			rec.RowData, rec.ErrorMessage, rec.StackTrace, rec.TransferredInd, rec.TransferFailedInd,
+			rec.CreatedOn, rec.CreatedBy, rec.ServerName, rec.SbsResponses, rec.CleansedInd,
+			rec.JourneyName, rec.StepNumber, rec.Product, rec.CompressedInd,
+		)
 		if err != nil {
 			return fmt.Errorf("inserting row %d: %w", i, err)
 		}
@@ -95,9 +85,7 @@ func RunSeedDB(ctx context.Context, cfg *config.Config, onProgress func(done, to
 			if err != nil {
 				return fmt.Errorf("starting new transaction: %w", err)
 			}
-			stmt, err = tx.PrepareContext(ctx,
-				"INSERT INTO app_logs (level, service, message, trace_id, created_at, payload) VALUES ($1, $2, $3, $4, $5, $6)",
-			)
+			stmt, err = tx.PrepareContext(ctx, insertSQL)
 			if err != nil {
 				return fmt.Errorf("preparing statement: %w", err)
 			}
@@ -121,16 +109,30 @@ func RunSeedDB(ctx context.Context, cfg *config.Config, onProgress func(done, to
 
 func createTable(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS app_logs (
-			id         BIGSERIAL    PRIMARY KEY,
-			level      VARCHAR(10)  NOT NULL,
-			service    VARCHAR(100) NOT NULL,
-			message    TEXT         NOT NULL,
-			trace_id   VARCHAR(50),
-			created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-			payload    TEXT
+		CREATE TABLE IF NOT EXISTS web_logs (
+			web_log_id          BIGSERIAL    PRIMARY KEY,
+			user_id             VARCHAR(50),
+			web_call_id         VARCHAR(50),
+			correlation_id      VARCHAR(50),
+			page                VARCHAR(200) NOT NULL,
+			browser             VARCHAR(200),
+			response_status     INT,
+			row_data            TEXT,
+			error               TEXT,
+			stack_trace         TEXT,
+			transferred_ind     BOOLEAN      NOT NULL DEFAULT false,
+			transfer_failed_ind BOOLEAN      NOT NULL DEFAULT false,
+			created_on          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+			created_by          VARCHAR(50),
+			server_name         VARCHAR(100),
+			sbs_responses       TEXT,
+			cleansed_ind        BOOLEAN      NOT NULL DEFAULT false,
+			journey_name        VARCHAR(100),
+			step_number         INT          NOT NULL DEFAULT 0,
+			product             VARCHAR(100),
+			compressed_ind      BOOLEAN      NOT NULL DEFAULT false
 		);
-		CREATE INDEX IF NOT EXISTS idx_app_logs_id ON app_logs (id);
+		CREATE INDEX IF NOT EXISTS idx_web_logs_id ON web_logs (web_log_id);
 	`)
 	return err
 }

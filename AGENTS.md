@@ -4,7 +4,7 @@ This file provides guidance for AI agents working in this repository.
 
 ## Project Overview
 
-`logexport` is a Go CLI tool that exports PostgreSQL application logs to Parquet files and queries them using DuckDB. It uses Hive-style partitioning for efficient date-based queries.
+`logexport` is a Go CLI tool that ingests web-log records — via synthetic generation, direct CSV import, or PostgreSQL export — into Parquet files and queries them using DuckDB. It uses Hive-style partitioning for efficient date-based queries. The schema mirrors a real WebLogs export (see `fake_data/fake.csv`); there is no stored severity/level column — the dashboard derives one from `response_status` at query time.
 
 ## Build Commands
 

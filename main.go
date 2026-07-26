@@ -1,18 +1,19 @@
-// logexport — export PostgreSQL application logs to Parquet and query them with DuckDB.
+// logexport — export web-log records to Parquet and query them with DuckDB.
 //
 // Usage:
 //
-//	logexport seed                              Generate synthetic log records (no DB needed)
-//	logexport export --full                     Full export: all rows from app_logs
-//	logexport export --incremental              Incremental: only rows added since last run
-//	logexport serve                             Start the embedded HTTP dashboard
-//	logexport query summary                     Counts by day and log level
-//	logexport query errors                      Top error/warn services
-//	logexport query trace <id>                  All records for a trace ID
-//	logexport query recent [N]                  Most recent N error/warn records (default 20)
-//	logexport query col <column> <value>        Exact match across all partitions
-//	logexport query col <column> <value> --like Substring match (ILIKE) across all partitions
-//	logexport query col <column> <value> --limit N  Cap result rows (default 100)
+//	logexport seed                                   Generate synthetic web-log records (no DB needed)
+//	logexport import <path.csv>                       Import a WebLogs-shaped CSV directly into Parquet
+//	logexport export --full                           Full export: all rows from web_logs
+//	logexport export --incremental                    Incremental: only rows added since last run
+//	logexport serve                                   Start the embedded HTTP dashboard
+//	logexport query summary                           Counts by day and level (derived from response_status)
+//	logexport query errors                             Top pages by problem-call volume
+//	logexport query correlation <id>                  All records sharing a correlation ID
+//	logexport query recent [N]                        Most recent N problem records (default 20)
+//	logexport query col <column> <value>              Exact match across all partitions
+//	logexport query col <column> <value> --like       Substring match (ILIKE) across all partitions
+//	logexport query col <column> <value> --limit N    Cap result rows (default 100)
 //
 // Configuration via environment variables:
 //
@@ -52,6 +53,8 @@ func main() {
 	switch os.Args[1] {
 	case "seed":
 		err = runSeed(ctx, cfg)
+	case "import":
+		err = runImport(ctx, cfg, os.Args[2:])
 	case "seed-db":
 		err = runSeedDB(ctx, cfg)
 	case "export":
@@ -75,7 +78,7 @@ func main() {
 // ── seed ──────────────────────────────────────────────────────────────────────
 
 func runSeed(ctx context.Context, cfg *config.Config) error {
-	fmt.Printf("Seeding %d synthetic log records into %s …\n", ops.SeedTotal, cfg.OutputDir)
+	fmt.Printf("Seeding %d synthetic web-log records into %s …\n", ops.SeedTotal, cfg.OutputDir)
 
 	last := int64(0)
 	err := ops.RunSeed(ctx, cfg, func(done, total int64) {
@@ -92,7 +95,7 @@ func runSeed(ctx context.Context, cfg *config.Config) error {
 }
 
 func runSeedDB(ctx context.Context, cfg *config.Config) error {
-	fmt.Printf("Seeding %d synthetic log records into PostgreSQL …\n", ops.SeedDBTotal)
+	fmt.Printf("Seeding %d synthetic web-log records into PostgreSQL …\n", ops.SeedDBTotal)
 
 	last := int64(0)
 	err := ops.RunSeedDB(ctx, cfg, func(done, total int64) {
@@ -105,6 +108,27 @@ func runSeedDB(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	fmt.Println("Done. Run `logexport export --full` to export to Parquet.")
+	return nil
+}
+
+// ── import ────────────────────────────────────────────────────────────────────
+
+func runImport(ctx context.Context, cfg *config.Config, args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: import <path-to-csv>")
+	}
+	path := args[0]
+	fmt.Printf("Importing %s into %s …\n", path, cfg.OutputDir)
+
+	last := int64(0)
+	err := ops.RunImportCSV(ctx, cfg, path, func(done int64) {
+		last = done
+		fmt.Printf("  %d rows imported…\n", last)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Done. Imported %d rows. Run `logexport query summary` to explore the data.\n", last)
 	return nil
 }
 
@@ -123,9 +147,9 @@ func runExport(ctx context.Context, cfg *config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Incremental export — continuing from id > %d\n", state.LastExportedID)
+		fmt.Printf("Incremental export — continuing from web_log_id > %d\n", state.LastExportedID)
 	} else {
-		fmt.Println("Full export — reading all rows from app_logs …")
+		fmt.Println("Full export — reading all rows from web_logs …")
 	}
 
 	exported := int64(0)
@@ -148,7 +172,7 @@ func runServe(cfg *config.Config) error {
 
 func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 	if len(args) == 0 {
-		fmt.Println("Available query commands: summary | errors | trace <id> | recent [N] | col <column> <value> [--like] [--limit N]")
+		fmt.Println("Available query commands: summary | errors | correlation <id> | recent [N] | col <column> <value> [--like] [--limit N]")
 		return nil
 	}
 
@@ -163,13 +187,13 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 		return duckdb.SummaryByDayAndLevel(ctx, db, cfg.OutputDir, os.Stdout)
 
 	case "errors":
-		return duckdb.ErrorsByService(ctx, db, cfg.OutputDir, os.Stdout)
+		return duckdb.ErrorsByPage(ctx, db, cfg.OutputDir, os.Stdout)
 
-	case "trace":
+	case "correlation":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: query trace <trace-id>")
+			return fmt.Errorf("usage: query correlation <correlation-id>")
 		}
-		return duckdb.SearchByTraceID(ctx, db, cfg.OutputDir, args[1], os.Stdout)
+		return duckdb.SearchByCorrelationID(ctx, db, cfg.OutputDir, args[1], os.Stdout)
 
 	case "recent":
 		limit := 20
@@ -184,19 +208,17 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 
 	case "col":
 		if len(args) < 3 {
-			return fmt.Errorf("usage: query col <column> <value> [--like] [--regex] [--limit N] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--extract <field>]\n  columns: id | level | service | message | trace_id | payload")
+			return fmt.Errorf("usage: query col <column> <value> [--like] [--regex] [--limit N] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--extract <field>]\n  columns: %v", duckdb.QueryableColumns())
 		}
-		q := duckdb.ColumnQuery{
-			Column: args[1],
-			Value:  args[2],
-			Limit:  0, // 0 triggers default limit logic in QueryByColumn
-		}
+		op := duckdb.OpEq
+		var limit int
+		var fromDate, toDate, extractField string
 		for i := 3; i < len(args); i++ {
 			switch args[i] {
 			case "--like":
-				q.UseLike = true
+				op = duckdb.OpLike
 			case "--regex":
-				q.UseRegex = true
+				op = duckdb.OpRegex
 			case "--limit":
 				if i+1 >= len(args) {
 					return fmt.Errorf("--limit requires a value")
@@ -205,32 +227,39 @@ func runQuery(ctx context.Context, cfg *config.Config, args []string) error {
 				if parseErr != nil || n <= 0 {
 					return fmt.Errorf("--limit must be a positive integer, got %q", args[i+1])
 				}
-				q.Limit = n
+				limit = n
 				i++
 			case "--from":
 				if i+1 >= len(args) {
 					return fmt.Errorf("--from requires a date (YYYY-MM-DD)")
 				}
-				q.FromDate = args[i+1]
+				fromDate = args[i+1]
 				i++
 			case "--to":
 				if i+1 >= len(args) {
 					return fmt.Errorf("--to requires a date (YYYY-MM-DD)")
 				}
-				q.ToDate = args[i+1]
+				toDate = args[i+1]
 				i++
 			case "--extract":
 				if i+1 >= len(args) {
 					return fmt.Errorf("--extract requires a field name")
 				}
-				q.ExtractField = args[i+1]
+				extractField = args[i+1]
 				i++
 			}
+		}
+		q := duckdb.ColumnQuery{
+			Conditions:   []duckdb.Condition{{Column: args[1], Operator: op, Value: args[2]}},
+			Limit:        limit, // 0 triggers default limit logic in QueryByColumn
+			FromDate:     fromDate,
+			ToDate:       toDate,
+			ExtractField: extractField,
 		}
 		return duckdb.SearchByColumn(ctx, db, cfg.OutputDir, q, os.Stdout)
 
 	default:
-		return fmt.Errorf("unknown query command %q — try: summary | errors | trace <id> | recent [N] | col <column> <value>", args[0])
+		return fmt.Errorf("unknown query command %q — try: summary | errors | correlation <id> | recent [N] | col <column> <value>", args[0])
 	}
 }
 
@@ -245,29 +274,37 @@ func runMCP(ctx context.Context, cfg *config.Config) error {
 // ── usage ─────────────────────────────────────────────────────────────────────
 
 func printUsage() {
-	os.Stdout.WriteString(`logexport — PostgreSQL log exporter to Parquet / DuckDB
+	os.Stdout.WriteString(`logexport — web-log exporter to Parquet / DuckDB
 
 COMMANDS
   seed                  Write 1 000 000 synthetic records to Parquet (no database required)
+  import <path.csv>     Import a WebLogs-shaped CSV file directly into Parquet
   seed-db               Write 100 000 synthetic records to PostgreSQL
-  export [flags]        Export app_logs from PostgreSQL to Parquet files
+  export [flags]        Export web_logs from PostgreSQL to Parquet files
     --full              Full export — reads every row   (default)
     --incremental       Incremental — only rows since last run
   serve                 Start embedded HTML dashboard (default port 8080)
 
   query <command>       Query the Parquet files using DuckDB
-    summary             Counts by day and log level
-    errors              Top error/warn services (top 20)
-    trace <id>          All records for a distributed trace ID
-    recent [N]          Most recent N error/warn records (default: 20)
+    summary             Counts by day and level (level is derived from response_status)
+    errors              Top pages by problem-call volume (top 20)
+    correlation <id>     All records sharing a correlation ID
+    recent [N]          Most recent N problem records (default: 20)
     col <column> <value>          Exact match across all partitions
       --like            Substring search (ILIKE %value%)
       --regex           Full regex match (regexp_matches)
       --limit N         Cap result rows (default: 100, max 10 000)
       --from YYYY-MM-DD Partition pruning start date
       --to YYYY-MM-DD   Partition pruning end date
-      --extract <field> Extract named field from XML/JSON payload
-      Queryable columns: id | level | service | message | trace_id | payload
+      --extract <field> Extract named field from the row_data JSON
+      Queryable columns: web_log_id | user_id | web_call_id | correlation_id | page |
+                         browser | response_status | row_data | error | stack_trace |
+                         transferred_ind | transfer_failed_ind | created_by | server_name |
+                         sbs_responses | cleansed_ind | journey_name | step_number | product |
+                         compressed_ind | ip_address
+      (web_log_id/response_status/step_number are numeric; the four *_ind columns are
+       boolean and only support exact/--like is not valid on them; --like/--regex apply
+       to text columns only)
 
 ENVIRONMENT VARIABLES
   POSTGRES_DSN   postgres://user:pass@host:5432/db?sslmode=disable

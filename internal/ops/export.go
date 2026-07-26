@@ -42,6 +42,12 @@ func RunExport(ctx context.Context, cfg *config.Config, mode string, onProgress 
 
 	var cumulative int64
 	writeBatch := func(batch []models.LogRecord) error {
+		// Postgres only ever stores the raw row_data text; promote the
+		// IP address to a real column here, at the point the record enters
+		// the analytics store, same as the seed path does.
+		for i := range batch {
+			batch[i].IPAddress = ExtractRowDataFields(batch[i].RowData)
+		}
 		if err := pw.WriteBatch(batch); err != nil {
 			return err
 		}

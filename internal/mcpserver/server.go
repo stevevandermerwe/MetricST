@@ -23,7 +23,7 @@ func Start(ctx context.Context, cfg *config.Config) error {
 		Version: "v0.1.0",
 	}, nil)
 
-	// Resources: config, summary, errors, recent; plus templates for trace and col.
+	// Resources: config, summary, errors, recent; plus templates for correlation and col.
 	addResources(server, cfg)
 
 	// ping tool (smoke test)
@@ -46,7 +46,7 @@ func Start(ctx context.Context, cfg *config.Config) error {
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query_summary",
-		Description: "Counts by day and log level",
+		Description: "Counts by day and level (level is derived from response_status)",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, summaryOut, error) {
 		if !duckdb.HasData(cfg.OutputDir) {
 			return nil, summaryOut{Rows: []duckdb.SummaryRow{}}, nil
@@ -56,7 +56,7 @@ func Start(ctx context.Context, cfg *config.Config) error {
 			return nil, summaryOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
-		rows, err := duckdb.QuerySummary(ctx, db, cfg.OutputDir)
+		rows, err := duckdb.QuerySummary(ctx, db, cfg.OutputDir, "", "")
 		if err != nil {
 			return nil, summaryOut{}, err
 		}
@@ -65,21 +65,21 @@ func Start(ctx context.Context, cfg *config.Config) error {
 
 	// query.errors
 	type errorsOut struct {
-		Rows []duckdb.ServiceErrorRow `json:"rows"`
+		Rows []duckdb.PageErrorRow `json:"rows"`
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query_errors",
-		Description: "Top services by error/warn volume",
+		Description: "Top pages by problem-call volume",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, errorsOut, error) {
 		if !duckdb.HasData(cfg.OutputDir) {
-			return nil, errorsOut{Rows: []duckdb.ServiceErrorRow{}}, nil
+			return nil, errorsOut{Rows: []duckdb.PageErrorRow{}}, nil
 		}
 		db, err := duckdb.Open()
 		if err != nil {
 			return nil, errorsOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
-		rows, err := duckdb.QueryErrorsByService(ctx, db, cfg.OutputDir)
+		rows, err := duckdb.QueryErrorsByPage(ctx, db, cfg.OutputDir, "", "")
 		if err != nil {
 			return nil, errorsOut{}, err
 		}
@@ -95,7 +95,7 @@ func Start(ctx context.Context, cfg *config.Config) error {
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query_recent",
-		Description: "Most recent N error/warn records",
+		Description: "Most recent N problem records (failing status or a populated error message)",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in recentIn) (*mcp.CallToolResult, recentOut, error) {
 		n := in.N
 		if n <= 0 {
@@ -109,59 +109,58 @@ func Start(ctx context.Context, cfg *config.Config) error {
 			return nil, recentOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
-		rows, err := duckdb.QueryRecentErrors(ctx, db, cfg.OutputDir, n)
+		rows, err := duckdb.QueryRecentErrors(ctx, db, cfg.OutputDir, n, "", "")
 		if err != nil {
 			return nil, recentOut{}, err
 		}
 		return nil, recentOut{Rows: rows}, nil
 	})
 
-	// query.trace
-	type traceIn struct {
-		ID string `json:"id" jsonschema:"trace id to search for"`
+	// query.correlation
+	type correlationIn struct {
+		ID string `json:"id" jsonschema:"correlation id to search for"`
 	}
-	type traceOut struct {
+	type correlationOut struct {
 		Rows []duckdb.LogRow `json:"rows"`
 	}
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "query_trace",
-		Description: "All records for a distributed trace ID",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in traceIn) (*mcp.CallToolResult, traceOut, error) {
+		Name:        "query_correlation",
+		Description: "All records sharing a correlation ID (groups related calls, like a distributed trace)",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in correlationIn) (*mcp.CallToolResult, correlationOut, error) {
 		if in.ID == "" {
-			return nil, traceOut{}, fmt.Errorf("missing required argument: id")
+			return nil, correlationOut{}, fmt.Errorf("missing required argument: id")
 		}
 		if !duckdb.HasData(cfg.OutputDir) {
-			return nil, traceOut{Rows: []duckdb.LogRow{}}, nil
+			return nil, correlationOut{Rows: []duckdb.LogRow{}}, nil
 		}
 		db, err := duckdb.Open()
 		if err != nil {
-			return nil, traceOut{}, fmt.Errorf("open duckdb: %w", err)
+			return nil, correlationOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
-		rows, err := duckdb.QueryByTraceID(ctx, db, cfg.OutputDir, in.ID)
+		rows, err := duckdb.QueryByCorrelationID(ctx, db, cfg.OutputDir, in.ID)
 		if err != nil {
-			return nil, traceOut{}, err
+			return nil, correlationOut{}, err
 		}
-		return nil, traceOut{Rows: rows}, nil
+		return nil, correlationOut{Rows: rows}, nil
 	})
 
 	// query.col
 	type colIn struct {
-		Column   string `json:"column" jsonschema:"id|level|service|message|trace_id|payload"`
+		Column   string `json:"column" jsonschema:"web_log_id|user_id|web_call_id|correlation_id|page|browser|response_status|row_data|error|stack_trace|transferred_ind|transfer_failed_ind|created_by|server_name|sbs_responses|cleansed_ind|journey_name|step_number|product|compressed_ind|ip_address"`
 		Value    string `json:"value" jsonschema:"value to match"`
-		Like     bool   `json:"like" jsonschema:"substring search (ILIKE) for text columns"`
-		Regex    bool   `json:"regex" jsonschema:"regex match for text columns"`
+		Operator string `json:"operator" jsonschema:"eq|ne|like|regex|gt|gte|lt|lte (default eq)"`
 		Limit    int    `json:"limit" jsonschema:"row cap (default 100, max 10 000)"`
 		FromDate string `json:"from" jsonschema:"start date (YYYY-MM-DD) for partition pruning"`
 		ToDate   string `json:"to" jsonschema:"end date (YYYY-MM-DD) for partition pruning"`
-		Extract  string `json:"extract" jsonschema:"field name to extract from XML/JSON payload"`
+		Extract  string `json:"extract" jsonschema:"field name to extract from the row_data JSON"`
 	}
 	type colOut struct {
 		Rows []duckdb.LogRow `json:"rows"`
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "query_col",
-		Description: "Search by column across partitions with optional date pruning, regex, and payload field extraction",
+		Description: "Search by a single column across partitions with optional date pruning, regex/comparison operators, and row_data field extraction",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in colIn) (*mcp.CallToolResult, colOut, error) {
 		if in.Column == "" || in.Value == "" {
 			return nil, colOut{}, fmt.Errorf("column and value are required")
@@ -174,12 +173,13 @@ func Start(ctx context.Context, cfg *config.Config) error {
 			return nil, colOut{}, fmt.Errorf("open duckdb: %w", err)
 		}
 		defer db.Close()
+		op := duckdb.Operator(in.Operator)
+		if op == "" {
+			op = duckdb.OpEq
+		}
 		rows, err := duckdb.QueryByColumn(ctx, db, cfg.OutputDir, duckdb.ColumnQuery{
-			Column:       in.Column,
-			Value:        in.Value,
+			Conditions:   []duckdb.Condition{{Column: in.Column, Operator: op, Value: in.Value}},
 			Limit:        in.Limit,
-			UseLike:      in.Like,
-			UseRegex:     in.Regex,
 			FromDate:     in.FromDate,
 			ToDate:       in.ToDate,
 			ExtractField: in.Extract,
@@ -241,7 +241,7 @@ func Start(ctx context.Context, cfg *config.Config) error {
 	}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "ops_export",
-		Description: "Export app_logs from PostgreSQL to Parquet",
+		Description: "Export web_logs from PostgreSQL to Parquet",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in exportIn) (*mcp.CallToolResult, exportOut, error) {
 		mode := strings.ToLower(strings.TrimSpace(in.Mode))
 		if mode == "" {
@@ -259,6 +259,33 @@ func Start(ctx context.Context, cfg *config.Config) error {
 		return nil, exportOut{
 			Exported: exported,
 			Mode:     mode,
+			Elapsed:  time.Since(start).Round(time.Millisecond).String(),
+		}, nil
+	})
+
+	// ops.importCSV
+	type importCSVIn struct {
+		Path string `json:"path" jsonschema:"path to a CSV file matching the WebLogs export shape"`
+	}
+	type importCSVOut struct {
+		Imported int64  `json:"imported"`
+		Elapsed  string `json:"elapsed"`
+	}
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "ops_import_csv",
+		Description: "Import a WebLogs-shaped CSV file directly into Parquet",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in importCSVIn) (*mcp.CallToolResult, importCSVOut, error) {
+		if in.Path == "" {
+			return nil, importCSVOut{}, fmt.Errorf("missing required argument: path")
+		}
+		start := time.Now()
+		var imported int64
+		err := ops.RunImportCSV(ctx, cfg, in.Path, func(done int64) { imported = done })
+		if err != nil {
+			return nil, importCSVOut{}, err
+		}
+		return nil, importCSVOut{
+			Imported: imported,
 			Elapsed:  time.Since(start).Round(time.Millisecond).String(),
 		}, nil
 	})
@@ -299,7 +326,7 @@ func addResources(s *mcp.Server, cfg *config.Config) {
 	// summary
 	s.AddResource(&mcp.Resource{
 		Name:        "summary",
-		Description: "Daily counts by log level",
+		Description: "Daily counts by level (derived from response_status)",
 		MIMEType:    "application/json",
 		URI:         "logexport://summary",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -313,7 +340,7 @@ func addResources(s *mcp.Server, cfg *config.Config) {
 	// errors
 	s.AddResource(&mcp.Resource{
 		Name:        "errors",
-		Description: "Top services by error/warn volume",
+		Description: "Top pages by problem-call volume",
 		MIMEType:    "application/json",
 		URI:         "logexport://errors",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -327,7 +354,7 @@ func addResources(s *mcp.Server, cfg *config.Config) {
 	// recent default (20)
 	s.AddResource(&mcp.Resource{
 		Name:        "recent",
-		Description: "Most recent 20 error/warn records",
+		Description: "Most recent 20 problem records",
 		MIMEType:    "application/json",
 		URI:         "logexport://recent",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -341,7 +368,7 @@ func addResources(s *mcp.Server, cfg *config.Config) {
 	// Template: recent with n
 	s.AddResourceTemplate(&mcp.ResourceTemplate{
 		Name:        "recent-n",
-		Description: "Most recent N error/warn records",
+		Description: "Most recent N problem records",
 		MIMEType:    "application/json",
 		URITemplate: "logexport://recent/{n}",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -360,19 +387,19 @@ func addResources(s *mcp.Server, cfg *config.Config) {
 		return jsonResource(req.Params.URI, data), nil
 	})
 
-	// Template: trace by id
+	// Template: correlation by id
 	s.AddResourceTemplate(&mcp.ResourceTemplate{
-		Name:        "trace",
-		Description: "All records for a trace id",
+		Name:        "correlation",
+		Description: "All records sharing a correlation id",
 		MIMEType:    "application/json",
-		URITemplate: "logexport://trace/{id}",
+		URITemplate: "logexport://correlation/{id}",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		uri, err := url.Parse(req.Params.URI)
 		if err != nil {
 			return nil, err
 		}
-		id := strings.TrimPrefix(uri.Path, "/trace/")
-		data, err := readTrace(ctx, cfg, id)
+		id := strings.TrimPrefix(uri.Path, "/correlation/")
+		data, err := readCorrelation(ctx, cfg, id)
 		if err != nil {
 			return nil, err
 		}
@@ -476,7 +503,7 @@ func readSummary(ctx context.Context, cfg *config.Config) (any, error) {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := duckdb.QuerySummary(c, db, cfg.OutputDir)
+	rows, err := duckdb.QuerySummary(c, db, cfg.OutputDir, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +512,7 @@ func readSummary(ctx context.Context, cfg *config.Config) (any, error) {
 
 func readErrors(ctx context.Context, cfg *config.Config) (any, error) {
 	if !duckdb.HasData(cfg.OutputDir) {
-		return map[string]any{"rows": []duckdb.ServiceErrorRow{}}, nil
+		return map[string]any{"rows": []duckdb.PageErrorRow{}}, nil
 	}
 	c, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -494,7 +521,7 @@ func readErrors(ctx context.Context, cfg *config.Config) (any, error) {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := duckdb.QueryErrorsByService(c, db, cfg.OutputDir)
+	rows, err := duckdb.QueryErrorsByPage(c, db, cfg.OutputDir, "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -515,14 +542,14 @@ func readRecent(ctx context.Context, cfg *config.Config, n int) (any, error) {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := duckdb.QueryRecentErrors(c, db, cfg.OutputDir, n)
+	rows, err := duckdb.QueryRecentErrors(c, db, cfg.OutputDir, n, "", "")
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"rows": rows}, nil
 }
 
-func readTrace(ctx context.Context, cfg *config.Config, id string) (any, error) {
+func readCorrelation(ctx context.Context, cfg *config.Config, id string) (any, error) {
 	if id == "" {
 		return map[string]any{"rows": []duckdb.LogRow{}}, nil
 	}
@@ -536,7 +563,7 @@ func readTrace(ctx context.Context, cfg *config.Config, id string) (any, error) 
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := duckdb.QueryByTraceID(c, db, cfg.OutputDir, id)
+	rows, err := duckdb.QueryByCorrelationID(c, db, cfg.OutputDir, id)
 	if err != nil {
 		return nil, err
 	}
@@ -560,11 +587,13 @@ func readCol(ctx context.Context, cfg *config.Config, column, value string, like
 		return nil, err
 	}
 	defer db.Close()
+	op := duckdb.OpEq
+	if like {
+		op = duckdb.OpLike
+	}
 	rows, err := duckdb.QueryByColumn(c, db, cfg.OutputDir, duckdb.ColumnQuery{
-		Column:  column,
-		Value:   value,
-		Limit:   limit,
-		UseLike: like,
+		Conditions: []duckdb.Condition{{Column: column, Operator: op, Value: value}},
+		Limit:      limit,
 	})
 	if err != nil {
 		return nil, err

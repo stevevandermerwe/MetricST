@@ -11,6 +11,19 @@ import (
 	"strings"
 )
 
+// levelCaseSQL derives a display severity from response_status — there is no
+// stored level column in this schema (see models.LogRecord).
+const levelCaseSQL = `CASE
+	WHEN response_status IS NULL THEN 'UNKNOWN'
+	WHEN response_status >= 500 THEN 'ERROR'
+	WHEN response_status >= 400 THEN 'WARN'
+	ELSE 'INFO'
+END`
+
+// problemWhereSQL matches "problem" calls: a failing status or a populated
+// error message. Used by the Errors-by-Page and Recent-Errors queries.
+const problemWhereSQL = `(response_status >= 400 OR (error IS NOT NULL AND error != ''))`
+
 // ── Result types ──────────────────────────────────────────────────────────────
 
 // SummaryRow holds one row of the day-level summary query.
@@ -22,36 +35,50 @@ type SummaryRow struct {
 	Count int64  `json:"count"`
 }
 
-// ServiceErrorRow holds one row of the errors-by-service query.
-type ServiceErrorRow struct {
-	Service string `json:"service"`
-	Level   string `json:"level"`
-	Count   int64  `json:"count"`
+// PageErrorRow holds one row of the errors-by-page query.
+type PageErrorRow struct {
+	Page  string `json:"page"`
+	Level string `json:"level"`
+	Count int64  `json:"count"`
 }
 
-// LogRow holds one log record returned by trace/recent/col queries.
+// LogRow holds one web-log record returned by correlation/recent/col queries.
 type LogRow struct {
-	ID             int64  `json:"id"`
-	Timestamp      string `json:"timestamp"`
-	Level          string `json:"level"`
-	Service        string `json:"service"`
-	Message        string `json:"message"`
-	TraceID        string `json:"trace_id"`
-	PayloadPreview string `json:"payload_preview"`
+	WebLogID            int64  `json:"web_log_id"`
+	Timestamp           string `json:"timestamp"`
+	UserID              string `json:"user_id"`
+	WebCallID           string `json:"web_call_id"`
+	CorrelationID       string `json:"correlation_id"`
+	Page                string `json:"page"`
+	Browser             string `json:"browser"`
+	ResponseStatus      *int64 `json:"response_status"`
+	Level               string `json:"level"` // derived from response_status, not stored
+	RowDataPreview      string `json:"row_data_preview"`
+	ErrorMessage        string `json:"error"`
+	StackTracePreview   string `json:"stack_trace_preview"`
+	TransferredInd      bool   `json:"transferred_ind"`
+	TransferFailedInd   bool   `json:"transfer_failed_ind"`
+	CreatedBy           string `json:"created_by"`
+	ServerName          string `json:"server_name"`
+	SbsResponsesPreview string `json:"sbs_responses_preview"`
+	CleansedInd         bool   `json:"cleansed_ind"`
+	JourneyName         string `json:"journey_name"`
+	StepNumber          int64  `json:"step_number"`
+	Product             string `json:"product"`
+	CompressedInd       bool   `json:"compressed_ind"`
+	IPAddress           string `json:"ip_address"`
 	// ExtractedValue is populated when ColumnQuery.ExtractField is set.
 	ExtractedValue string `json:"extracted_value,omitempty"`
 }
 
-// ColumnQuery carries the parameters for a column/payload search.
+// ColumnQuery carries the parameters for a column/row-data search. Conditions
+// are AND-ed together; see Condition for the supported columns/operators.
 type ColumnQuery struct {
-	Column       string // id | level | service | message | trace_id | payload
-	Value        string // search term
+	Conditions   []Condition
 	Limit        int
-	UseLike      bool   // ILIKE %value%
-	UseRegex     bool   // regexp_matches()
-	FromDate     string // YYYY-MM-DD, optional — enables partition pruning
-	ToDate       string // YYYY-MM-DD, optional
-	ExtractField string // optional — extract named field from XML/JSON payload
+	FromDate     string // optional — see dateRangeConditions for accepted formats
+	ToDate       string // optional — see dateRangeConditions for accepted formats
+	ExtractField string // optional — extract named field from the row_data JSON
 }
 
 // ── Helper ────────────────────────────────────────────────────────────────────
@@ -68,38 +95,41 @@ func glob(baseDir string) string {
 	return fmt.Sprintf("%s/year=*/month=*/day=*/*.parquet", baseDir)
 }
 
-// queryableColumns is the whitelist of column names allowed in column searches.
-var queryableColumns = map[string]bool{
-	"id":       true,
-	"level":    true,
-	"service":  true,
-	"message":  true,
-	"trace_id": true,
-	"payload":  true,
-}
-
-// stringColumns is the subset of queryableColumns that hold text values and
-// support ILIKE and regex.
-var stringColumns = map[string]bool{
-	"level":    true,
-	"service":  true,
-	"message":  true,
-	"trace_id": true,
-	"payload":  true,
+// logRowSelectColumns returns the SELECT column list shared by every query
+// that returns full LogRow records, truncating the three large text columns
+// to previewLen characters.
+func logRowSelectColumns(previewLen int) string {
+	return fmt.Sprintf(`web_log_id, created_on, user_id, web_call_id, correlation_id, page, browser,
+		response_status, %s AS level,
+		LEFT(row_data, %d) AS row_data_preview, error,
+		LEFT(stack_trace, %d) AS stack_trace_preview,
+		transferred_ind, transfer_failed_ind, created_by, server_name,
+		LEFT(sbs_responses, %d) AS sbs_responses_preview,
+		cleansed_ind, journey_name, step_number, product, compressed_ind, ip_address`,
+		levelCaseSQL, previewLen, previewLen, previewLen)
 }
 
 // ── Query functions ───────────────────────────────────────────────────────────
 
-// QuerySummary returns record counts grouped by (year, month, day, level).
-func QuerySummary(ctx context.Context, db *sql.DB, baseDir string) ([]SummaryRow, error) {
+// QuerySummary returns record counts grouped by (year, month, day, level),
+// with level derived from response_status. fromDate/toDate are optional —
+// see dateRangeConditions for accepted formats.
+func QuerySummary(ctx context.Context, db *sql.DB, baseDir, fromDate, toDate string) ([]SummaryRow, error) {
+	conditions, args := dateRangeConditions(fromDate, toDate)
+	whereSQL := ""
+	if len(conditions) > 0 {
+		whereSQL = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
 	query := fmt.Sprintf(`
-		SELECT   year, month, day, level, COUNT(*) AS cnt
+		SELECT   year, month, day, %s AS level, COUNT(*) AS cnt
 		FROM     read_parquet('%s', hive_partitioning := true)
+		%s
 		GROUP BY year, month, day, level
 		ORDER BY year, month, day, cnt DESC
-	`, glob(baseDir))
+	`, levelCaseSQL, glob(baseDir), whereSQL)
 
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("duckdb: QuerySummary: %w", err)
 	}
@@ -116,27 +146,31 @@ func QuerySummary(ctx context.Context, db *sql.DB, baseDir string) ([]SummaryRow
 	return out, rows.Err()
 }
 
-// QueryErrorsByService returns the top 20 services by error/warn volume.
-func QueryErrorsByService(ctx context.Context, db *sql.DB, baseDir string) ([]ServiceErrorRow, error) {
+// QueryErrorsByPage returns the top 20 pages by problem-call volume.
+// fromDate/toDate are optional — see dateRangeConditions for accepted formats.
+func QueryErrorsByPage(ctx context.Context, db *sql.DB, baseDir, fromDate, toDate string) ([]PageErrorRow, error) {
+	conditions, args := dateRangeConditions(fromDate, toDate)
+	conditions = append(conditions, problemWhereSQL)
+
 	query := fmt.Sprintf(`
-		SELECT   service, level, COUNT(*) AS cnt
+		SELECT   page, %s AS level, COUNT(*) AS cnt
 		FROM     read_parquet('%s', hive_partitioning := true)
-		WHERE    level IN ('ERROR', 'WARN')
-		GROUP BY service, level
+		WHERE    %s
+		GROUP BY page, level
 		ORDER BY cnt DESC
 		LIMIT    20
-	`, glob(baseDir))
+	`, levelCaseSQL, glob(baseDir), strings.Join(conditions, " AND "))
 
-	rows, err := db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("duckdb: QueryErrorsByService: %w", err)
+		return nil, fmt.Errorf("duckdb: QueryErrorsByPage: %w", err)
 	}
 	defer rows.Close()
 
-	var out []ServiceErrorRow
+	var out []PageErrorRow
 	for rows.Next() {
-		var r ServiceErrorRow
-		if err := rows.Scan(&r.Service, &r.Level, &r.Count); err != nil {
+		var r PageErrorRow
+		if err := rows.Scan(&r.Page, &r.Level, &r.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -144,37 +178,41 @@ func QueryErrorsByService(ctx context.Context, db *sql.DB, baseDir string) ([]Se
 	return out, rows.Err()
 }
 
-// QueryByTraceID returns all log records for the given trace ID.
-func QueryByTraceID(ctx context.Context, db *sql.DB, baseDir, traceID string) ([]LogRow, error) {
+// QueryByCorrelationID returns all web-log records sharing the given
+// correlation ID.
+func QueryByCorrelationID(ctx context.Context, db *sql.DB, baseDir, correlationID string) ([]LogRow, error) {
 	query := fmt.Sprintf(`
-		SELECT   id, created_at, level, service, message, trace_id,
-		         LEFT(payload, 80) AS payload_preview
+		SELECT   %s
 		FROM     read_parquet('%s', hive_partitioning := true)
-		WHERE    trace_id = ?
-		ORDER BY created_at
-	`, glob(baseDir))
+		WHERE    correlation_id = ?
+		ORDER BY created_on
+	`, logRowSelectColumns(80), glob(baseDir))
 
-	rows, err := db.QueryContext(ctx, query, traceID)
+	rows, err := db.QueryContext(ctx, query, correlationID)
 	if err != nil {
-		return nil, fmt.Errorf("duckdb: QueryByTraceID: %w", err)
+		return nil, fmt.Errorf("duckdb: QueryByCorrelationID: %w", err)
 	}
 	defer rows.Close()
 
 	return scanLogRows(rows, false)
 }
 
-// QueryRecentErrors returns the most recent limit error/warn records.
-func QueryRecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit int) ([]LogRow, error) {
-	query := fmt.Sprintf(`
-		SELECT   id, created_at, level, service, message, trace_id,
-		         LEFT(payload, 80) AS payload_preview
-		FROM     read_parquet('%s', hive_partitioning := true)
-		WHERE    level IN ('ERROR', 'WARN')
-		ORDER BY created_at DESC
-		LIMIT    %d
-	`, glob(baseDir), limit)
+// QueryRecentErrors returns the most recent limit "problem" records (a
+// failing response_status or a populated error message). fromDate/toDate are
+// optional — see dateRangeConditions for accepted formats.
+func QueryRecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit int, fromDate, toDate string) ([]LogRow, error) {
+	conditions, args := dateRangeConditions(fromDate, toDate)
+	conditions = append(conditions, problemWhereSQL)
 
-	rows, err := db.QueryContext(ctx, query)
+	query := fmt.Sprintf(`
+		SELECT   %s
+		FROM     read_parquet('%s', hive_partitioning := true)
+		WHERE    %s
+		ORDER BY created_on DESC
+		LIMIT    %d
+	`, logRowSelectColumns(80), glob(baseDir), strings.Join(conditions, " AND "), limit)
+
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("duckdb: QueryRecentErrors: %w", err)
 	}
@@ -183,26 +221,12 @@ func QueryRecentErrors(ctx context.Context, db *sql.DB, baseDir string, limit in
 	return scanLogRows(rows, false)
 }
 
-// QueryByColumn is the unified column/payload search with optional date
-// pruning, ILIKE, regex, and field extraction.
+// QueryByColumn is the unified multi-condition/row-data search with optional
+// date pruning, ILIKE/regex/numeric-comparison operators, and field
+// extraction. All Conditions are AND-ed together.
 func QueryByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuery) ([]LogRow, error) {
-	if !queryableColumns[q.Column] {
-		return nil, fmt.Errorf(
-			"duckdb: column %q is not queryable; allowed columns: id, level, service, message, trace_id, payload",
-			q.Column,
-		)
-	}
-	if q.UseLike && !stringColumns[q.Column] {
-		return nil, fmt.Errorf(
-			"duckdb: --like requires a text column; %q is numeric — use exact match instead",
-			q.Column,
-		)
-	}
-	if q.UseRegex && !stringColumns[q.Column] {
-		return nil, fmt.Errorf(
-			"duckdb: --regex requires a text column; %q is not a text column",
-			q.Column,
-		)
+	if len(q.Conditions) == 0 {
+		return nil, fmt.Errorf("duckdb: at least one condition is required")
 	}
 
 	// ── build WHERE clause ──────────────────────────────────────────────
@@ -212,60 +236,37 @@ func QueryByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuer
 		whereArgs  []any
 	)
 
-	// Column match: exact, ILIKE, or regex.
-	if q.Column == "payload" {
-		switch {
-		case q.UseRegex:
-			conditions = append(conditions, "regexp_matches(payload, ?)")
-			whereArgs = append(whereArgs, q.Value)
-		case q.UseLike:
-			conditions = append(conditions, "payload ILIKE ?")
-			whereArgs = append(whereArgs, "%"+q.Value+"%")
-		default:
-			conditions = append(conditions, "payload = ?")
-			whereArgs = append(whereArgs, q.Value)
+	for _, c := range q.Conditions {
+		frag, arg, err := buildCondition(c)
+		if err != nil {
+			return nil, fmt.Errorf("duckdb: %w", err)
 		}
-	} else {
-		switch {
-		case q.UseRegex:
-			conditions = append(conditions, fmt.Sprintf(`regexp_matches("%s", ?)`, q.Column))
-			whereArgs = append(whereArgs, q.Value)
-		case q.UseLike:
-			conditions = append(conditions, fmt.Sprintf(`"%s" ILIKE ?`, q.Column))
-			whereArgs = append(whereArgs, "%"+q.Value+"%")
-		default:
-			conditions = append(conditions, fmt.Sprintf(`"%s" = ?`, q.Column))
-			whereArgs = append(whereArgs, q.Value)
-		}
+		conditions = append(conditions, frag)
+		whereArgs = append(whereArgs, arg)
 	}
 
-	// Date range pruning (pushed into Hive partition columns).
-	// Hive partition values are strings; use LPAD for correct string ordering.
-	if _, _, _, ok := parseDate(q.FromDate); ok {
-		conditions = append(conditions,
-			`((year || '-' || LPAD(month, 2, '0') || '-' || LPAD(day, 2, '0')) >= ?)`)
-		whereArgs = append(whereArgs, q.FromDate)
-	}
-	if _, _, _, ok := parseDate(q.ToDate); ok {
-		conditions = append(conditions,
-			`((year || '-' || LPAD(month, 2, '0') || '-' || LPAD(day, 2, '0')) <= ?)`)
-		whereArgs = append(whereArgs, q.ToDate)
-	}
+	// Date range: an exact created_on comparison plus (when the value has a
+	// recognizable date prefix) Hive partition pruning as a performance
+	// optimization. See dateRangeConditions for accepted formats.
+	dateConditions, dateArgs := dateRangeConditions(q.FromDate, q.ToDate)
+	conditions = append(conditions, dateConditions...)
+	whereArgs = append(whereArgs, dateArgs...)
 
 	// ── build SELECT ────────────────────────────────────────────────────
 
-	selectSQL := `id, created_at, level, service, message, trace_id,
-		LEFT(payload, 200) AS payload_preview`
+	selectSQL := logRowSelectColumns(200)
 	hasExtract := q.ExtractField != ""
 
 	// selectArgs come BEFORE whereArgs in the SQL positional order.
 	var selectArgs []any
 
 	if hasExtract {
+		// row_data is normally JSON ({"Key":"value"}); fall back to an XML
+		// tag pattern in case a record's row_data uses that shape instead.
 		selectSQL += `,
 		COALESCE(
-			regexp_extract(payload, '<' || ? || '>(.+?)</' || ? || '>', 1),
-			regexp_extract(payload, '"' || ? || '" *: *"([^"]*)"', 1)
+			regexp_extract(row_data, '"' || ? || '" *: *"([^"]*)"', 1),
+			regexp_extract(row_data, '<' || ? || '>(.+?)</' || ? || '>', 1)
 		) AS extracted_value`
 		selectArgs = append(selectArgs, q.ExtractField, q.ExtractField, q.ExtractField)
 	}
@@ -292,7 +293,7 @@ func QueryByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuer
 		SELECT   %s
 		FROM     read_parquet('%s', hive_partitioning := true)
 		%s
-		ORDER BY created_at
+		ORDER BY created_on
 		LIMIT    %d
 	`, selectSQL, glob(baseDir), whereSQL, limit)
 
@@ -305,6 +306,39 @@ func QueryByColumn(ctx context.Context, db *sql.DB, baseDir string, q ColumnQuer
 	return scanLogRows(rows, hasExtract)
 }
 
+// fullTextColumns is the whitelist of large text columns whose full,
+// untruncated value can be fetched via QueryFieldByID. List queries only
+// return a truncated preview of these columns for performance, so the UI
+// fetches the complete value on demand when a user wants to view it.
+var fullTextColumns = map[string]bool{
+	"row_data": true, "stack_trace": true, "sbs_responses": true,
+}
+
+// QueryFieldByID returns the full value of one large text column for a
+// single record, identified by web_log_id.
+func QueryFieldByID(ctx context.Context, db *sql.DB, baseDir string, webLogID int64, column string) (string, error) {
+	if !fullTextColumns[column] {
+		return "", fmt.Errorf("duckdb: column %q is not a full-text column; allowed: row_data, stack_trace, sbs_responses", column)
+	}
+
+	query := fmt.Sprintf(`
+		SELECT   COALESCE("%s", '')
+		FROM     read_parquet('%s', hive_partitioning := true)
+		WHERE    web_log_id = ?
+		LIMIT    1
+	`, column, glob(baseDir))
+
+	var value string
+	err := db.QueryRowContext(ctx, query, webLogID).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", fmt.Errorf("duckdb: no record found with web_log_id=%d", webLogID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("duckdb: QueryFieldByID: %w", err)
+	}
+	return value, nil
+}
+
 // ── scanners ──────────────────────────────────────────────────────────────────
 
 // scanLogRows scans *sql.Rows into []LogRow.
@@ -313,15 +347,19 @@ func scanLogRows(rows *sql.Rows, hasExtract bool) ([]LogRow, error) {
 	var out []LogRow
 	for rows.Next() {
 		var r LogRow
-		var err error
-		if hasExtract {
-			err = rows.Scan(&r.ID, &r.Timestamp, &r.Level, &r.Service, &r.Message,
-				&r.TraceID, &r.PayloadPreview, &r.ExtractedValue)
-		} else {
-			err = rows.Scan(&r.ID, &r.Timestamp, &r.Level, &r.Service, &r.Message,
-				&r.TraceID, &r.PayloadPreview)
+		dest := []any{
+			&r.WebLogID, &r.Timestamp, &r.UserID, &r.WebCallID, &r.CorrelationID, &r.Page, &r.Browser,
+			&r.ResponseStatus, &r.Level,
+			&r.RowDataPreview, &r.ErrorMessage,
+			&r.StackTracePreview,
+			&r.TransferredInd, &r.TransferFailedInd, &r.CreatedBy, &r.ServerName,
+			&r.SbsResponsesPreview,
+			&r.CleansedInd, &r.JourneyName, &r.StepNumber, &r.Product, &r.CompressedInd, &r.IPAddress,
 		}
-		if err != nil {
+		if hasExtract {
+			dest = append(dest, &r.ExtractedValue)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -348,4 +386,55 @@ func parseDate(s string) (year, month, day int, ok bool) {
 		return 0, 0, 0, false
 	}
 	return y, m, d, true
+}
+
+// extractDatePrefix parses the YYYY-MM-DD prefix out of s, which may be a
+// bare date ("2026-01-02") or a full timestamp ("2026-01-02T15:04:05Z",
+// "2026-01-02 15:04:05"). Returns ok=false if the first 10 characters aren't
+// a valid date.
+func extractDatePrefix(s string) (year, month, day int, ok bool) {
+	if len(s) < 10 {
+		return 0, 0, 0, false
+	}
+	return parseDate(s[:10])
+}
+
+// upperBoundTimestamp turns a bare date into the end of that day, so
+// "to date X" stays inclusive of all of X. Full timestamps pass through
+// unchanged.
+func upperBoundTimestamp(s string) string {
+	if len(s) == 10 {
+		return s + " 23:59:59.999999"
+	}
+	return s
+}
+
+// dateRangeConditions returns AND-able SQL fragments and their positional
+// args restricting results to [fromDate, toDate]. Each bound may be a bare
+// date ("2026-01-02") for a whole-day range, or a full timestamp
+// ("2026-01-02T15:04:05Z") for precise filtering (e.g. "last 1 hour"
+// presets in the UI). An exact comparison against created_on is always
+// added for correctness; a coarse Hive partition-string comparison is added
+// alongside it purely as a file-skipping performance optimization. Either
+// bound may be "" to leave that side open-ended.
+func dateRangeConditions(fromDate, toDate string) (conditions []string, args []any) {
+	if fromDate != "" {
+		conditions = append(conditions, `"created_on" >= CAST(? AS TIMESTAMP)`)
+		args = append(args, fromDate)
+		if _, _, _, ok := extractDatePrefix(fromDate); ok {
+			conditions = append(conditions,
+				`((year || '-' || LPAD(month, 2, '0') || '-' || LPAD(day, 2, '0')) >= ?)`)
+			args = append(args, fromDate[:10])
+		}
+	}
+	if toDate != "" {
+		conditions = append(conditions, `"created_on" <= CAST(? AS TIMESTAMP)`)
+		args = append(args, upperBoundTimestamp(toDate))
+		if _, _, _, ok := extractDatePrefix(toDate); ok {
+			conditions = append(conditions,
+				`((year || '-' || LPAD(month, 2, '0') || '-' || LPAD(day, 2, '0')) <= ?)`)
+			args = append(args, toDate[:10])
+		}
+	}
+	return conditions, args
 }

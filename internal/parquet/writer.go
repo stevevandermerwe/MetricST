@@ -45,17 +45,17 @@ func NewPartitionedWriter(baseDir string) *PartitionedWriter {
 }
 
 // WriteBatch writes a slice of LogRecords, automatically routing each record to
-// the correct date partition based on its CreatedAt field.
+// the correct date partition based on its CreatedOn field.
 func (pw *PartitionedWriter) WriteBatch(records []models.LogRecord) error {
 	// Group records by their partition key to minimise open/close churn.
 	groups := make(map[string][]models.LogRecord, 4)
 	for _, r := range records {
-		key := partitionKey(r.CreatedAt)
+		key := partitionKey(r.CreatedOn)
 		groups[key] = append(groups[key], r)
 	}
 
 	for key, batch := range groups {
-		p, err := pw.openOrGet(key, batch[0].CreatedAt)
+		p, err := pw.openOrGet(key, batch[0].CreatedOn)
 		if err != nil {
 			return err
 		}

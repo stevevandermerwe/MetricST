@@ -87,34 +87,37 @@
         </div>
         <div>
           <h1 class="font-semibold text-foreground">LogExport</h1>
-          <p class="text-xs text-muted-foreground">PostgreSQL to Parquet</p>
+          <p class="text-xs text-muted-foreground">Web Logs → Parquet</p>
         </div>
       </div>
     </div>
-    
-    <nav class="flex-1 p-4 space-y-1">
+
+    <nav class="flex-1 p-4 space-y-1 overflow-y-auto scrollbar-thin">
       <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 px-3">Analytics</p>
       <a href="#" data-section="summary" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
         <i data-lucide="bar-chart-3" class="w-4 h-4"></i> Summary
       </a>
       <a href="#" data-section="errors" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
-        <i data-lucide="alert-triangle" class="w-4 h-4"></i> Errors by Service
+        <i data-lucide="alert-triangle" class="w-4 h-4"></i> Errors by Page
       </a>
       <a href="#" data-section="recent" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
         <i data-lucide="clock" class="w-4 h-4"></i> Recent Errors
       </a>
-      
+
       <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 mt-6 px-3">Search</p>
-      <a href="#" data-section="trace" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
-        <i data-lucide="fingerprint" class="w-4 h-4"></i> Trace Lookup
+      <a href="#" data-section="correlation" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="fingerprint" class="w-4 h-4"></i> Correlation Lookup
       </a>
       <a href="#" data-section="col" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
         <i data-lucide="search" class="w-4 h-4"></i> Column Search
       </a>
-      
+
       <p class="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3 mt-6 px-3">Operations</p>
       <a href="#" data-section="seed" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
         <i data-lucide="file-plus" class="w-4 h-4"></i> Seed Parquet
+      </a>
+      <a href="#" data-section="importcsv" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
+        <i data-lucide="upload" class="w-4 h-4"></i> Import CSV
       </a>
       <a href="#" data-section="seeddb" class="nav-link flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors hover:bg-accent">
         <i data-lucide="server" class="w-4 h-4"></i> Seed PostgreSQL
@@ -123,7 +126,7 @@
         <i data-lucide="arrow-up-down" class="w-4 h-4"></i> Export from PG
       </a>
     </nav>
-    
+
     <div class="p-4 border-t border-border">
       <div class="flex items-center gap-2 text-xs text-muted-foreground">
         <i data-lucide="globe" class="w-3 h-3"></i>
@@ -141,29 +144,31 @@
         <div class="flex items-center justify-between">
           <div>
             <h2 class="text-2xl font-semibold">Summary</h2>
-            <p class="text-sm text-muted-foreground">Records by day and log level</p>
+            <p class="text-sm text-muted-foreground">Records by day and level — level is derived from response_status (there's no stored severity field in this schema)</p>
           </div>
           <button onclick="loadSummary()" class="btn btn-outline btn-sm gap-2">
             <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh
           </button>
         </div>
+        <div id="summary-daterange"></div>
         <div class="bg-card rounded-lg border border-border p-6">
           <canvas id="chart-canvas" class="max-h-80"></canvas>
         </div>
         <div id="summary-table-wrap"></div>
       </section>
 
-      <!-- ── Errors by Service ── -->
+      <!-- ── Errors by Page ── -->
       <section id="section-errors" class="section space-y-6 hidden">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-2xl font-semibold">Errors by Service</h2>
-            <p class="text-sm text-muted-foreground">Top services with error and warning logs</p>
+            <h2 class="text-2xl font-semibold">Errors by Page</h2>
+            <p class="text-sm text-muted-foreground">Top pages by problem-call volume (failing status or a populated error message)</p>
           </div>
           <button onclick="loadErrors()" class="btn btn-outline btn-sm gap-2">
             <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh
           </button>
         </div>
+        <div id="errors-daterange"></div>
         <div id="errors-table-wrap"></div>
       </section>
 
@@ -172,12 +177,12 @@
         <div class="flex items-center justify-between">
           <div>
             <h2 class="text-2xl font-semibold">Recent Errors</h2>
-            <p class="text-sm text-muted-foreground">Latest error and warning records</p>
+            <p class="text-sm text-muted-foreground">Latest problem records</p>
           </div>
           <div class="flex items-center gap-3">
             <div class="flex items-center gap-2">
               <label class="text-sm text-muted-foreground">Limit:</label>
-              <input type="number" id="recent-n" value="20" min="1" max="1000" 
+              <input type="number" id="recent-n" value="20" min="1" max="1000"
                      class="w-20 h-9 px-3 rounded-md border border-input bg-background text-sm">
             </div>
             <button onclick="loadRecent()" class="btn btn-outline btn-sm gap-2">
@@ -185,84 +190,58 @@
             </button>
           </div>
         </div>
+        <div id="recent-daterange"></div>
         <div id="recent-table-wrap"></div>
       </section>
 
-      <!-- ── Trace Lookup ── -->
-      <section id="section-trace" class="section space-y-6 hidden">
+      <!-- ── Correlation Lookup ── -->
+      <section id="section-correlation" class="section space-y-6 hidden">
         <div>
-          <h2 class="text-2xl font-semibold">Trace Lookup</h2>
-          <p class="text-sm text-muted-foreground">Search all records for a given trace ID</p>
+          <h2 class="text-2xl font-semibold">Correlation Lookup</h2>
+          <p class="text-sm text-muted-foreground">Search all records sharing a correlation ID (groups related calls, like a distributed trace)</p>
         </div>
         <div class="flex gap-3">
-          <input type="text" id="trace-id" placeholder="trace-xxxxxxxx" 
+          <input type="text" id="correlation-id" placeholder="e.g. 9eaca81e-aaed-42c3-bb38-8e20b84b803f"
                  class="flex-1 h-10 px-4 rounded-md border border-input bg-background text-sm"
-                 onkeydown="if(event.key==='Enter')loadTrace()">
-          <button onclick="loadTrace()" class="btn btn-primary gap-2">
+                 onkeydown="if(event.key==='Enter')loadCorrelation()">
+          <button onclick="loadCorrelation()" class="btn btn-primary gap-2">
             <i data-lucide="search" class="w-4 h-4"></i> Search
           </button>
         </div>
-        <div id="trace-recent-list"></div>
-        <div id="trace-table-wrap"></div>
+        <div id="correlation-recent-list"></div>
+        <div id="correlation-table-wrap"></div>
       </section>
 
       <!-- ── Column Search ── -->
       <section id="section-col" class="section space-y-6 hidden">
         <div>
           <h2 class="text-2xl font-semibold">Column Search</h2>
-          <p class="text-sm text-muted-foreground">Search across all partitions — supports payload search, regex, date pruning, and field extraction</p>
+          <p class="text-sm text-muted-foreground">Stack any number of AND-ed conditions — regex, ILIKE, numeric comparisons, boolean flags, date pruning, and row_data field extraction</p>
         </div>
         <div class="bg-card rounded-lg border border-border p-6 space-y-4">
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="space-y-2">
-              <label class="text-sm font-medium">Column</label>
-              <select id="col-column" class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
-                <option value="service">service</option>
-                <option value="level">level</option>
-                <option value="message">message</option>
-                <option value="trace_id">trace_id</option>
-                <option value="payload">payload</option>
-                <option value="id">id</option>
-              </select>
-            </div>
-            <div class="space-y-2 lg:col-span-2">
-              <label class="text-sm font-medium">Value</label>
-              <input type="text" id="col-value" placeholder="e.g. api-gateway" 
-                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
-            </div>
+          <div id="cond-rows" class="space-y-2"></div>
+          <button type="button" onclick="addConditionRow()" class="btn btn-outline btn-sm gap-2">
+            <i data-lucide="plus" class="w-4 h-4"></i> Add condition
+          </button>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border">
             <div class="space-y-2">
               <label class="text-sm font-medium">Limit</label>
-              <input type="number" id="col-limit" value="100" min="1" 
+              <input type="number" id="col-limit" value="100" min="1"
+                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
+            </div>
+            <div class="space-y-2">
+              <label class="text-sm font-medium">Extract field (from row_data)</label>
+              <input type="text" id="col-extract" placeholder="e.g. IpAddress"
                      class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
             </div>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div class="space-y-2">
-              <label class="text-sm font-medium">From date</label>
-              <input type="date" id="col-from" 
-                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
-            </div>
-            <div class="space-y-2">
-              <label class="text-sm font-medium">To date</label>
-              <input type="date" id="col-to" 
-                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
-            </div>
-            <div class="space-y-2">
-              <label class="text-sm font-medium">Extract field</label>
-              <input type="text" id="col-extract" placeholder="e.g. region, durationMs"
-                     class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm">
-            </div>
+          <div class="space-y-2">
+            <label class="text-sm font-medium">Date range</label>
+            <div id="col-daterange"></div>
           </div>
-          <div class="flex items-center gap-4">
-            <label class="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" id="col-like" class="w-4 h-4 rounded border-input">
-              <span>ILIKE</span>
-            </label>
-            <label class="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" id="col-regex" class="w-4 h-4 rounded border-input">
-              <span>Regex</span>
-            </label>
-            <button onclick="loadCol()" class="btn btn-primary gap-2 ml-auto">
+          <div class="flex items-center justify-end">
+            <button onclick="loadCol()" class="btn btn-primary gap-2">
               <i data-lucide="search" class="w-4 h-4"></i> Search
             </button>
           </div>
@@ -274,7 +253,7 @@
       <section id="section-seed" class="section space-y-6 hidden">
         <div>
           <h2 class="text-2xl font-semibold">Seed Synthetic Data</h2>
-          <p class="text-sm text-muted-foreground">Generate 1,000,000 synthetic log records to Parquet files</p>
+          <p class="text-sm text-muted-foreground">Generate 1,000,000 synthetic web-log records to Parquet files</p>
         </div>
         <div class="bg-card rounded-lg border border-border p-6 space-y-4">
           <div class="flex items-start gap-4">
@@ -283,7 +262,7 @@
             </div>
             <div class="flex-1">
               <h3 class="font-medium">Parquet Seed</h3>
-              <p class="text-sm text-muted-foreground mt-1">Creates synthetic records spread across 30 days. No database required.</p>
+              <p class="text-sm text-muted-foreground mt-1">Creates synthetic records spread across 60 days. No database required.</p>
             </div>
           </div>
           <button id="btn-seed" onclick="runSeed()" class="btn btn-primary gap-2">
@@ -304,6 +283,45 @@
         </div>
       </section>
 
+      <!-- ── Import CSV ── -->
+      <section id="section-importcsv" class="section space-y-6 hidden">
+        <div>
+          <h2 class="text-2xl font-semibold">Import CSV</h2>
+          <p class="text-sm text-muted-foreground">Import a WebLogs-shaped CSV file directly into Parquet (no database required)</p>
+        </div>
+        <div class="bg-card rounded-lg border border-border p-6 space-y-4">
+          <div class="flex items-start gap-4">
+            <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
+              <i data-lucide="upload" class="w-5 h-5 text-primary"></i>
+            </div>
+            <div class="flex-1">
+              <h3 class="font-medium">CSV Import</h3>
+              <p class="text-sm text-muted-foreground mt-1">Path is read from this server's local filesystem (this dashboard has no file upload — point it at a CSV on the machine running <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">logexport serve</code>).</p>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <label class="text-sm font-medium">CSV path</label>
+            <input type="text" id="import-path" placeholder="e.g. fake_data/fake.csv"
+                   class="w-full h-10 px-3 rounded-md border border-input bg-background text-sm font-mono">
+          </div>
+          <button id="btn-import" onclick="runImportCSV()" class="btn btn-primary gap-2">
+            <i data-lucide="play" class="w-4 h-4"></i> Run Import
+          </button>
+        </div>
+        <div id="import-progress-wrap" class="hidden space-y-4">
+          <div class="bg-card rounded-lg border border-border p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm font-medium" id="import-label">Importing records...</span>
+              <span class="text-sm text-muted-foreground" id="import-rows">0 rows</span>
+            </div>
+            <div class="h-2 bg-secondary rounded-full overflow-hidden">
+              <div id="import-bar" class="h-full bg-primary transition-all duration-300 animate-pulse" style="width: 100%"></div>
+            </div>
+          </div>
+          <div id="import-sse-log" class="bg-secondary rounded-lg p-4 font-mono text-xs text-muted-foreground max-h-64 overflow-y-auto scrollbar-thin"></div>
+        </div>
+      </section>
+
       <!-- ── Seed PostgreSQL ── -->
       <section id="section-seeddb" class="section space-y-6 hidden">
         <div>
@@ -317,7 +335,7 @@
             </div>
             <div class="flex-1">
               <h3 class="font-medium">PostgreSQL Seed</h3>
-              <p class="text-sm text-muted-foreground mt-1">Creates the table if needed. Configure <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">POSTGRES_DSN</code> first.</p>
+              <p class="text-sm text-muted-foreground mt-1">Creates the <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">web_logs</code> table if needed. Configure <code class="px-1.5 py-0.5 rounded bg-secondary text-xs">POSTGRES_DSN</code> first.</p>
             </div>
           </div>
           <div class="bg-secondary rounded-lg p-3 font-mono text-xs text-muted-foreground">
@@ -345,7 +363,7 @@
       <section id="section-exportop" class="section space-y-6 hidden">
         <div>
           <h2 class="text-2xl font-semibold">Export from PostgreSQL</h2>
-          <p class="text-sm text-muted-foreground">Read app_logs and write to Parquet format</p>
+          <p class="text-sm text-muted-foreground">Read web_logs and write to Parquet format</p>
         </div>
         <div class="bg-card rounded-lg border border-border p-6 space-y-4">
           <div class="flex items-start gap-4">
@@ -389,23 +407,50 @@
   </main>
 </div>
 
-<!-- Payload modal -->
-<div id="payload-modal" class="fixed inset-0 z-50 hidden">
-  <div class="absolute inset-0 bg-black/50" onclick="closePayloadModal()"></div>
+<!-- Text modal (row_data / stack_trace full view) — opens on top of the
+     Record Detail modal, so it needs a higher stacking order. -->
+<div id="text-modal" class="fixed inset-0 z-[60] hidden">
+  <div class="absolute inset-0 bg-black/50" onclick="closeTextModal()"></div>
   <div class="absolute inset-4 md:inset-20 bg-card rounded-xl border border-border shadow-2xl flex flex-col">
     <div class="flex items-center justify-between p-4 border-b border-border">
-      <h3 class="font-semibold">Full Payload</h3>
-      <button onclick="closePayloadModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
+      <h3 class="font-semibold" id="text-modal-title">Full text</h3>
+      <button onclick="closeTextModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
         <i data-lucide="x" class="w-4 h-4"></i>
       </button>
     </div>
-    <pre id="payload-text" class="flex-1 p-4 overflow-auto text-sm font-mono whitespace-pre-wrap break-all scrollbar-thin"></pre>
+    <pre id="text-modal-content" class="flex-1 p-4 overflow-auto text-sm font-mono whitespace-pre-wrap break-all scrollbar-thin"></pre>
   </div>
 </div>
 
-<!-- Trace Detail modal -->
-<div id="trace-modal" class="fixed inset-0 z-50 hidden">
-  <div class="absolute inset-0 bg-black/50" onclick="closeTraceModal()"></div>
+<!-- Record Detail modal (full field view for one row) — can be opened while
+     the Correlation modal is already showing, so it needs a higher
+     stacking order than that one. -->
+<div id="detail-modal" class="fixed inset-0 z-[55] hidden">
+  <div class="absolute inset-0 bg-black/50" onclick="closeDetailModal()"></div>
+  <div class="absolute inset-4 md:inset-20 bg-card rounded-xl border border-border shadow-2xl flex flex-col overflow-hidden">
+    <div class="flex items-center justify-between p-4 border-b border-border">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+          <i data-lucide="file-text" class="w-4 h-4 text-primary"></i>
+        </div>
+        <div>
+          <h3 class="font-semibold">Record Detail</h3>
+          <p id="detail-modal-id" class="text-xs text-muted-foreground font-mono"></p>
+        </div>
+      </div>
+      <button onclick="closeDetailModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-4 scrollbar-thin">
+      <div id="detail-modal-content"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Correlation Detail modal -->
+<div id="correlation-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/50" onclick="closeCorrelationModal()"></div>
   <div class="absolute inset-4 md:inset-10 bg-card rounded-xl border border-border shadow-2xl flex flex-col overflow-hidden">
     <div class="flex items-center justify-between p-4 border-b border-border">
       <div class="flex items-center gap-3">
@@ -413,16 +458,16 @@
           <i data-lucide="git-branch" class="w-4 h-4 text-primary"></i>
         </div>
         <div>
-          <h3 class="font-semibold">Trace Details</h3>
-          <p id="trace-modal-id" class="text-xs text-muted-foreground font-mono"></p>
+          <h3 class="font-semibold">Correlation Details</h3>
+          <p id="correlation-modal-id" class="text-xs text-muted-foreground font-mono"></p>
         </div>
       </div>
-      <button onclick="closeTraceModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
+      <button onclick="closeCorrelationModal()" class="w-8 h-8 rounded-md hover:bg-accent flex items-center justify-center">
         <i data-lucide="x" class="w-4 h-4"></i>
       </button>
     </div>
     <div class="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin">
-      <div id="trace-modal-content"></div>
+      <div id="correlation-modal-content"></div>
     </div>
   </div>
 </div>
@@ -455,7 +500,10 @@ document.querySelectorAll('[data-section]').forEach(link => {
     link.classList.add('bg-accent', 'text-accent-foreground');
     if (!link.dataset.loaded) {
       link.dataset.loaded = '1';
-      const loaders = { summary: loadSummary, errors: loadErrors, recent: loadRecent };
+      const loaders = {
+        summary: loadSummary, errors: loadErrors, recent: loadRecent,
+        col: () => { addConditionRow(); renderDateRangeControl('col', 'loadCol'); },
+      };
       if (loaders[id]) loaders[id]();
     }
   });
@@ -468,7 +516,7 @@ function levelBadge(lvl) {
     ERROR: 'bg-red-500/20 text-red-400 border border-red-500/30',
     WARN: 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30',
     INFO: 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
-    DEBUG: 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+    UNKNOWN: 'bg-gray-500/20 text-gray-400 border border-gray-500/30',
   };
   const cls = colors[lvl] || 'bg-gray-500/20 text-gray-400';
   return `<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${cls}">${lvl}</span>`;
@@ -494,38 +542,136 @@ function tableWrap(id, content) {
   lucide.createIcons();
 }
 
-function showPayload(text) {
-  document.getElementById('payload-text').textContent = text;
-  document.getElementById('payload-modal').classList.remove('hidden');
+// ── text modal (row_data / stack_trace / sbs_responses full view) ────────────
+function showText(title, text) {
+  document.getElementById('text-modal-title').textContent = title;
+  document.getElementById('text-modal-content').textContent = text;
+  document.getElementById('text-modal').classList.remove('hidden');
   lucide.createIcons();
 }
 
-function closePayloadModal() {
-  document.getElementById('payload-modal').classList.add('hidden');
+// showFullField fetches the complete, untruncated value of a large text
+// column for one record — list queries only return a short preview of
+// row_data/stack_trace/sbs_responses, so the "View ..." buttons need to ask
+// the server for the full value rather than displaying the preview.
+async function showFullField(webLogId, column, title) {
+  showText(title, 'Loading…');
+  try {
+    const res = await fetch(`/api/field?id=${webLogId}&column=${column}`);
+    const data = await res.json();
+    if (data.error) {
+      showText(title, `Error: ${data.error}`);
+      return;
+    }
+    showText(title, data.value || '(empty)');
+  } catch (err) {
+    showText(title, `Error: ${err.message}`);
+  }
 }
 
-function closeTraceModal() {
-  document.getElementById('trace-modal').classList.add('hidden');
+function closeTextModal() {
+  document.getElementById('text-modal').classList.add('hidden');
 }
 
-async function showTraceDetail(traceId) {
-  const modal = document.getElementById('trace-modal');
-  const content = document.getElementById('trace-modal-content');
-  const traceIdEl = document.getElementById('trace-modal-id');
-  
+// ── record detail modal ───────────────────────────────────────────────────────
+// rowsById remembers every row rendered anywhere so Details buttons can look
+// up the full record without an extra fetch.
+let rowsById = {};
+function rememberRows(rows) {
+  rows.forEach(r => { rowsById[r.web_log_id] = r; });
+}
+
+function detailField(label, value, pivotColumn) {
+  const hasValue = value !== null && value !== undefined && value !== '';
+  const display = hasValue ? escHtml(value) : '—';
+  const clickAttr = (pivotColumn && hasValue) ? ` onclick="pivotSearch('${pivotColumn}', '${escJs(value)}')" style="cursor:pointer"` : '';
+  const cls = (pivotColumn && hasValue) ? 'font-mono text-sm hover:text-primary' : 'font-mono text-sm';
+  return `<div class="flex justify-between items-center gap-4 py-2 border-b border-border/50">
+    <span class="text-xs text-muted-foreground uppercase tracking-wider flex-shrink-0">${label}</span>
+    <span class="${cls} truncate"${clickAttr}>${display}</span>
+  </div>`;
+}
+
+function detailFieldsHTML(r) {
+  let html = `<div class="grid grid-cols-1 md:grid-cols-2 gap-x-8">`;
+  html += detailField('Web Log ID', r.web_log_id);
+  html += detailField('Timestamp', r.timestamp);
+  html += `<div class="flex justify-between items-center py-2 border-b border-border/50">
+    <span class="text-xs text-muted-foreground uppercase tracking-wider">Level</span>
+    <span>${levelBadge(r.level)}</span>
+  </div>`;
+  html += detailField('Response Status', r.response_status);
+  html += detailField('Page', r.page, 'page');
+  html += detailField('Server', r.server_name, 'server_name');
+  html += detailField('Correlation ID', r.correlation_id, 'correlation_id');
+  html += detailField('User ID', r.user_id);
+  html += detailField('Created By', r.created_by);
+  html += detailField('Web Call ID', r.web_call_id);
+  html += detailField('Browser', r.browser);
+  html += detailField('IP Address', r.ip_address, 'ip_address');
+  html += detailField('Journey', r.journey_name, 'journey_name');
+  html += detailField('Product', r.product, 'product');
+  html += detailField('Step Number', r.step_number);
+  html += detailField('Transferred', r.transferred_ind);
+  html += detailField('Transfer Failed', r.transfer_failed_ind);
+  html += detailField('Cleansed', r.cleansed_ind);
+  html += detailField('Compressed', r.compressed_ind);
+  html += `</div>`;
+
+  html += `<div class="mt-4"><p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Error</p>
+    <p class="text-sm text-destructive">${r.error ? escHtml(r.error) : '—'}</p></div>`;
+
+  if (r.extracted_value) {
+    html += `<div class="mt-4"><p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Extracted</p>
+      <p class="text-sm font-mono text-primary">${escHtml(r.extracted_value)}</p></div>`;
+  }
+
+  html += `<div class="mt-4 flex gap-3 flex-wrap">
+    <button onclick="showFullField(${r.web_log_id}, 'row_data', 'Row Data')" class="btn btn-outline btn-sm gap-2"><i data-lucide="braces" class="w-4 h-4"></i> View Row Data</button>
+    <button onclick="showFullField(${r.web_log_id}, 'stack_trace', 'Stack Trace')" class="btn btn-outline btn-sm gap-2"><i data-lucide="terminal" class="w-4 h-4"></i> View Stack Trace</button>
+    <button onclick="showFullField(${r.web_log_id}, 'sbs_responses', 'SBS Responses')" class="btn btn-outline btn-sm gap-2"><i data-lucide="reply" class="w-4 h-4"></i> View SBS Responses</button>
+  </div>`;
+
+  return html;
+}
+
+function showRecordDetail(id) {
+  const r = rowsById[id];
+  if (!r) return;
+  document.getElementById('detail-modal-id').textContent = `#${r.web_log_id}`;
+  document.getElementById('detail-modal-content').innerHTML = detailFieldsHTML(r);
+  document.getElementById('detail-modal').classList.remove('hidden');
+  lucide.createIcons();
+}
+
+function closeDetailModal() {
+  document.getElementById('detail-modal').classList.add('hidden');
+}
+
+// ── correlation ───────────────────────────────────────────────────────────────
+function closeCorrelationModal() {
+  document.getElementById('correlation-modal').classList.add('hidden');
+}
+
+async function showCorrelationDetail(correlationId) {
+  const modal = document.getElementById('correlation-modal');
+  const content = document.getElementById('correlation-modal-content');
+  const idEl = document.getElementById('correlation-modal-id');
+
   modal.classList.remove('hidden');
-  traceIdEl.textContent = traceId;
+  idEl.textContent = correlationId;
   content.innerHTML = loadingState();
   lucide.createIcons();
 
   try {
-    const res = await fetch(`/api/trace?id=${encodeURIComponent(traceId)}`);
+    const res = await fetch(`/api/correlation?id=${encodeURIComponent(correlationId)}`);
     const rows = await res.json();
-    
+
     if (!rows.length) {
-      content.innerHTML = emptyState('No records found for this trace.');
+      content.innerHTML = emptyState('No records found for this correlation ID.');
       return;
     }
+    rememberRows(rows);
 
     const startTime = new Date(Math.min(...rows.map(r => new Date(r.timestamp))));
     const endTime = new Date(Math.max(...rows.map(r => new Date(r.timestamp))));
@@ -538,8 +684,8 @@ async function showTraceDetail(traceId) {
           <p class="text-2xl font-semibold">${rows.length}</p>
         </div>
         <div class="bg-secondary rounded-lg p-4">
-          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Services</p>
-          <p class="text-2xl font-semibold">${[...new Set(rows.map(r => r.service))].length}</p>
+          <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Pages</p>
+          <p class="text-2xl font-semibold">${[...new Set(rows.map(r => r.page))].length}</p>
         </div>
         <div class="bg-secondary rounded-lg p-4">
           <p class="text-xs text-muted-foreground uppercase tracking-wider mb-1">Duration</p>
@@ -566,18 +712,17 @@ async function showTraceDetail(traceId) {
               <div class="bg-secondary rounded-lg border border-border p-4 hover:border-primary/50 transition-colors">
                 <div class="flex items-start justify-between gap-4 mb-2">
                   <div class="flex items-center gap-2">
-                    <span class="font-medium text-sm">${escHtml(r.service)}</span>
+                    <span class="font-medium text-sm">${escHtml(r.page)}</span>
                     ${levelBadge(r.level)}
                   </div>
                   <span class="text-xs text-muted-foreground font-mono">+${timeOffset}ms</span>
                 </div>
-                <p class="text-sm text-muted-foreground mb-3">${escHtml(r.message)}</p>
+                <p class="text-sm text-muted-foreground mb-3">${escHtml(r.error || '—')}</p>
                 <div class="flex items-center gap-4 text-xs text-muted-foreground">
-                  <span class="font-mono">ID: ${r.id}</span>
+                  <span class="font-mono">ID: ${r.web_log_id}</span>
                   <span>${ts.toLocaleTimeString()}</span>
-                  <button onclick="const p=this.parentElement.nextElementSibling;p.classList.toggle('hidden');this.textContent=p.classList.contains('hidden')?'View payload':'Hide payload'" class="text-primary hover:underline">View payload</button>
+                  <button onclick="showRecordDetail(${r.web_log_id})" class="text-primary hover:underline">View details</button>
                 </div>
-                <pre class="hidden mt-2 p-3 bg-background rounded text-xs font-mono whitespace-pre-wrap break-all">${escHtml(r.payload_preview || '')}</pre>
               </div>
             </div>`;
     });
@@ -594,16 +739,103 @@ async function showTraceDetail(traceId) {
   }
 }
 
+// ── shared date-range control ─────────────────────────────────────────────────
+// A row of quick presets (1h/24h/7d/30d/All time) plus a "Custom" toggle that
+// reveals date pickers. Each instance is keyed by a prefix (its container
+// element is "<prefix>-daterange") and re-runs loaderFnName whenever the
+// range changes. State persists per prefix across re-renders/reloads.
+const DATE_PRESETS = [
+  { key: '1h', label: '1h' },
+  { key: '24h', label: '24h' },
+  { key: '7d', label: '7d' },
+  { key: '30d', label: '30d' },
+  { key: 'all', label: 'All time' },
+];
+const PRESET_HOURS = { '1h': 1, '24h': 24, '7d': 24 * 7, '30d': 24 * 30 };
+
+const dateRangeState = {};
+
+function renderDateRangeControl(prefix, loaderFnName) {
+  dateRangeState[prefix] = dateRangeState[prefix] || { preset: 'all', from: '', to: '' };
+  const el = document.getElementById(`${prefix}-daterange`);
+  if (!el) return;
+  el.innerHTML = `
+    <div class="flex flex-wrap items-center gap-2">
+      ${DATE_PRESETS.map(p => `<button type="button" data-preset-key="${p.key}" onclick="applyDatePreset('${prefix}','${p.key}','${loaderFnName}')" class="date-preset-btn px-3 h-9 rounded-md border border-input text-xs transition-colors hover:bg-accent">${p.label}</button>`).join('')}
+      <button type="button" data-preset-key="custom" onclick="toggleCustomRange('${prefix}')" class="date-preset-btn px-3 h-9 rounded-md border border-input text-xs transition-colors hover:bg-accent">Custom</button>
+      <div id="${prefix}-custom-wrap" class="hidden flex items-center gap-2">
+        <input type="date" id="${prefix}-from" class="h-9 px-2 rounded-md border border-input bg-background text-sm">
+        <span class="text-muted-foreground text-xs">to</span>
+        <input type="date" id="${prefix}-to" class="h-9 px-2 rounded-md border border-input bg-background text-sm">
+        <button type="button" onclick="applyCustomRange('${prefix}','${loaderFnName}')" class="btn btn-outline btn-sm">Apply</button>
+      </div>
+    </div>`;
+  updateDateRangeButtonStyles(prefix);
+}
+
+function applyDatePreset(prefix, key, loaderFnName) {
+  const state = dateRangeState[prefix];
+  state.preset = key;
+  if (key === 'all') {
+    state.from = '';
+    state.to = '';
+  } else {
+    state.from = new Date(Date.now() - PRESET_HOURS[key] * 3600 * 1000).toISOString();
+    state.to = '';
+  }
+  document.getElementById(`${prefix}-custom-wrap`)?.classList.add('hidden');
+  updateDateRangeButtonStyles(prefix);
+  window[loaderFnName]();
+}
+
+function toggleCustomRange(prefix) {
+  const wrap = document.getElementById(`${prefix}-custom-wrap`);
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) {
+    dateRangeState[prefix].preset = 'custom';
+    updateDateRangeButtonStyles(prefix);
+  }
+}
+
+function applyCustomRange(prefix, loaderFnName) {
+  const state = dateRangeState[prefix];
+  state.preset = 'custom';
+  state.from = document.getElementById(`${prefix}-from`).value;
+  state.to = document.getElementById(`${prefix}-to`).value;
+  window[loaderFnName]();
+}
+
+function updateDateRangeButtonStyles(prefix) {
+  const active = dateRangeState[prefix]?.preset;
+  document.querySelectorAll(`#${prefix}-daterange .date-preset-btn`).forEach(btn => {
+    const isActive = btn.dataset.presetKey === active;
+    btn.classList.toggle('bg-primary', isActive);
+    btn.classList.toggle('text-primary-foreground', isActive);
+    btn.classList.toggle('border-primary', isActive);
+  });
+}
+
+// dateRangeParams returns the current {from, to} of one date-range control,
+// omitting keys that aren't set — spread straight into a URLSearchParams.
+function dateRangeParams(prefix) {
+  const state = dateRangeState[prefix] || {};
+  const params = {};
+  if (state.from) params.from = state.from;
+  if (state.to) params.to = state.to;
+  return params;
+}
+
 // ── summary ───────────────────────────────────────────────────────────────────
 let summaryChart = null;
 
 async function loadSummary() {
+  renderDateRangeControl('summary', 'loadSummary');
   tableWrap('summary-table-wrap', loadingState());
-  const res = await fetch('/api/summary');
+  const res = await fetch('/api/summary?' + new URLSearchParams(dateRangeParams('summary')));
   const rows = await res.json();
 
   if (!rows.length) {
-    tableWrap('summary-table-wrap', emptyState('No data yet — run Seed or Export first.'));
+    tableWrap('summary-table-wrap', emptyState('No data yet — run Seed, Import CSV, or Export first.'));
     return;
   }
 
@@ -616,7 +848,7 @@ async function loadSummary() {
     if (!levels.includes(r.level)) levels.push(r.level);
   });
   const labels = Object.keys(dayMap).sort();
-  const levelColors = { ERROR:'#ef4444', WARN:'#eab308', INFO:'#3b82f6', DEBUG:'#6b7280' };
+  const levelColors = { ERROR:'#ef4444', WARN:'#eab308', INFO:'#3b82f6', UNKNOWN:'#6b7280' };
 
   const datasets = levels.map(lvl => ({
     label: lvl,
@@ -634,13 +866,13 @@ async function loadSummary() {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { 
+      plugins: {
         legend: { position: 'top', labels: { color: 'hsl(var(--muted-foreground))', usePointStyle: true, padding: 20 } },
         tooltip: { backgroundColor: 'hsl(var(--card))', titleColor: 'hsl(var(--foreground))', borderColor: 'hsl(var(--border))', borderWidth: 1 }
       },
-      scales: { 
-        x: { stacked: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } }, 
-        y: { stacked: true, beginAtZero: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } } 
+      scales: {
+        x: { stacked: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } },
+        y: { stacked: true, beginAtZero: true, grid: { color: 'hsl(var(--border))' }, ticks: { color: 'hsl(var(--muted-foreground))' } }
       }
     }
   });
@@ -652,62 +884,65 @@ async function loadSummary() {
   tableWrap('summary-table-wrap', `<div class="rounded-lg border border-border overflow-hidden"><table class="w-full">${thead}<tbody>${tbody}</tbody></table></div>`);
 }
 
-// ── errors by service ─────────────────────────────────────────────────────────
+// ── errors by page ────────────────────────────────────────────────────────────
 async function loadErrors() {
+  renderDateRangeControl('errors', 'loadErrors');
   tableWrap('errors-table-wrap', loadingState());
-  const res = await fetch('/api/errors');
+  const res = await fetch('/api/errors?' + new URLSearchParams(dateRangeParams('errors')));
   const rows = await res.json();
 
   if (!rows.length) {
-    tableWrap('errors-table-wrap', emptyState('No error/warn records found.'));
+    tableWrap('errors-table-wrap', emptyState('No problem records found.'));
     return;
   }
 
-  const thead = `<thead class="bg-secondary"><tr><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Service</th><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th><th class="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Count</th></tr></thead>`;
+  const thead = `<thead class="bg-secondary"><tr><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Page</th><th class="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th><th class="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Count</th></tr></thead>`;
   const tbody = rows.map(r =>
-    `<tr class="border-b border-border hover:bg-secondary/50 transition-colors"><td class="px-4 py-3 text-sm font-medium">${r.service}</td><td class="px-4 py-3">${levelBadge(r.level)}</td><td class="px-4 py-3 text-right text-sm font-mono">${Number(r.count).toLocaleString()}</td></tr>`
+    `<tr class="border-b border-border hover:bg-secondary/50 transition-colors cursor-pointer" onclick="pivotSearch('page','${escJs(r.page)}')"><td class="px-4 py-3 text-sm font-medium">${escHtml(r.page)}</td><td class="px-4 py-3">${levelBadge(r.level)}</td><td class="px-4 py-3 text-right text-sm font-mono">${Number(r.count).toLocaleString()}</td></tr>`
   ).join('');
   tableWrap('errors-table-wrap', `<div class="rounded-lg border border-border overflow-hidden"><table class="w-full">${thead}<tbody>${tbody}</tbody></table></div>`);
 }
 
 // ── recent ────────────────────────────────────────────────────────────────────
 async function loadRecent() {
+  renderDateRangeControl('recent', 'loadRecent');
   const n = document.getElementById('recent-n').value || 20;
   tableWrap('recent-table-wrap', loadingState());
-  const res = await fetch(`/api/recent?n=${n}`);
+  const params = new URLSearchParams({ n, ...dateRangeParams('recent') });
+  const res = await fetch(`/api/recent?${params}`);
   renderLogTable('recent-table-wrap', await res.json());
 }
 
-// ── trace ─────────────────────────────────────────────────────────────────────
-let recentTraces = [];
+// ── correlation lookup ────────────────────────────────────────────────────────
+let recentCorrelations = [];
 
-async function loadTrace() {
-  const id = document.getElementById('trace-id').value.trim();
+async function loadCorrelation() {
+  const id = document.getElementById('correlation-id').value.trim();
   if (!id) return;
-  
-  tableWrap('trace-table-wrap', loadingState());
-  const res = await fetch(`/api/trace?id=${encodeURIComponent(id)}`);
+
+  tableWrap('correlation-table-wrap', loadingState());
+  const res = await fetch(`/api/correlation?id=${encodeURIComponent(id)}`);
   const data = await res.json();
-  
-  if (!recentTraces.includes(id)) {
-    recentTraces.unshift(id);
-    if (recentTraces.length > 5) recentTraces.pop();
-    updateRecentTracesUI();
+
+  if (!recentCorrelations.includes(id)) {
+    recentCorrelations.unshift(id);
+    if (recentCorrelations.length > 5) recentCorrelations.pop();
+    updateRecentCorrelationsUI();
   }
-  
-  renderLogTable('trace-table-wrap', data);
+
+  renderLogTable('correlation-table-wrap', data);
 }
 
-function updateRecentTracesUI() {
-  if (recentTraces.length === 0) {
-    document.getElementById('trace-recent-list').innerHTML = '';
+function updateRecentCorrelationsUI() {
+  if (recentCorrelations.length === 0) {
+    document.getElementById('correlation-recent-list').innerHTML = '';
     return;
   }
-  document.getElementById('trace-recent-list').innerHTML = `
-    <div class="flex items-center gap-2 text-sm text-muted-foreground mb-2">
-      <span>Recent traces:</span>
-      ${recentTraces.map(t => `
-        <button onclick="document.getElementById('trace-id').value='${t}';loadTrace()" 
+  document.getElementById('correlation-recent-list').innerHTML = `
+    <div class="flex items-center gap-2 text-sm text-muted-foreground mb-2 flex-wrap">
+      <span>Recent:</span>
+      ${recentCorrelations.map(t => `
+        <button onclick="document.getElementById('correlation-id').value='${t}';loadCorrelation()"
                 class="px-2 py-1 rounded bg-secondary hover:bg-accent text-xs font-mono transition-colors">
           ${t}
         </button>
@@ -716,23 +951,138 @@ function updateRecentTracesUI() {
   `;
 }
 
-// ── col search ────────────────────────────────────────────────────────────────
-async function loadCol() {
-  const column  = document.getElementById('col-column').value;
-  const value   = document.getElementById('col-value').value.trim();
-  const limit   = document.getElementById('col-limit').value || '';
-  const like    = document.getElementById('col-like').checked;
-  const regex   = document.getElementById('col-regex').checked;
-  const from    = document.getElementById('col-from').value;
-  const to      = document.getElementById('col-to').value;
-  const extract = document.getElementById('col-extract').value.trim();
+// ── col search: condition builder ────────────────────────────────────────────
+const COL_META = [
+  { value: 'page',                label: 'page',                type: 'string' },
+  { value: 'server_name',         label: 'server_name',         type: 'string' },
+  { value: 'error',               label: 'error',               type: 'string' },
+  { value: 'row_data',            label: 'row_data',            type: 'string' },
+  { value: 'stack_trace',         label: 'stack_trace',         type: 'string' },
+  { value: 'correlation_id',      label: 'correlation_id',      type: 'string' },
+  { value: 'user_id',             label: 'user_id',             type: 'string' },
+  { value: 'created_by',          label: 'created_by',          type: 'string' },
+  { value: 'web_call_id',         label: 'web_call_id',         type: 'string' },
+  { value: 'browser',             label: 'browser',             type: 'string' },
+  { value: 'journey_name',        label: 'journey_name',        type: 'string' },
+  { value: 'product',             label: 'product',             type: 'string' },
+  { value: 'ip_address',          label: 'ip_address',          type: 'string' },
+  { value: 'sbs_responses',       label: 'sbs_responses',       type: 'string' },
+  { value: 'web_log_id',          label: 'web_log_id',          type: 'number' },
+  { value: 'response_status',     label: 'response_status',     type: 'number' },
+  { value: 'step_number',         label: 'step_number',         type: 'number' },
+  { value: 'transferred_ind',     label: 'transferred_ind',     type: 'bool' },
+  { value: 'transfer_failed_ind', label: 'transfer_failed_ind', type: 'bool' },
+  { value: 'cleansed_ind',        label: 'cleansed_ind',        type: 'bool' },
+  { value: 'compressed_ind',      label: 'compressed_ind',      type: 'bool' },
+];
+const STRING_OPERATORS = [
+  { value: 'eq',    label: 'is' },
+  { value: 'ne',    label: 'is not' },
+  { value: 'like',  label: 'contains' },
+  { value: 'regex', label: 'matches regex' },
+];
+const NUMBER_OPERATORS = [
+  { value: 'eq',  label: '=' },
+  { value: 'ne',  label: '≠' },
+  { value: 'gt',  label: '>' },
+  { value: 'gte', label: '≥' },
+  { value: 'lt',  label: '<' },
+  { value: 'lte', label: '≤' },
+];
+const BOOL_OPERATORS = [
+  { value: 'eq', label: 'is' },
+  { value: 'ne', label: 'is not' },
+];
+
+let conditionRowSeq = 0;
+
+function colType(column) {
+  const meta = COL_META.find(c => c.value === column);
+  return meta ? meta.type : 'string';
+}
+
+function operatorOptionsFor(column) {
+  const type = colType(column);
+  const ops = type === 'number' ? NUMBER_OPERATORS : type === 'bool' ? BOOL_OPERATORS : STRING_OPERATORS;
+  return ops.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+}
+
+function valueInputHTML(column) {
+  if (colType(column) === 'bool') {
+    return `<select class="cond-value flex-1 h-10 px-3 rounded-md border border-input bg-background text-sm">
+      <option value="true">true</option>
+      <option value="false">false</option>
+    </select>`;
+  }
+  return `<input type="text" class="cond-value flex-1 h-10 px-3 rounded-md border border-input bg-background text-sm" placeholder="value" onkeydown="if(event.key==='Enter')loadCol()">`;
+}
+
+function conditionRowHTML(id) {
+  return `<div class="flex gap-2 items-center" data-row-id="${id}">
+    <select class="cond-column w-40 h-10 px-2 rounded-md border border-input bg-background text-sm" onchange="onConditionColumnChange(${id})">
+      ${COL_META.map(c => `<option value="${c.value}">${c.label}</option>`).join('')}
+    </select>
+    <select class="cond-operator w-36 h-10 px-2 rounded-md border border-input bg-background text-sm"></select>
+    <div class="cond-value-wrap flex-1">${valueInputHTML(COL_META[0].value)}</div>
+    <button type="button" onclick="removeConditionRow(${id})" class="w-9 h-9 rounded-md hover:bg-accent flex items-center justify-center flex-shrink-0" title="Remove condition">
+      <i data-lucide="x" class="w-4 h-4"></i>
+    </button>
+  </div>`;
+}
+
+function onConditionColumnChange(id) {
+  const row = document.querySelector(`#cond-rows [data-row-id="${id}"]`);
+  const column = row.querySelector('.cond-column').value;
+  row.querySelector('.cond-operator').innerHTML = operatorOptionsFor(column);
+  row.querySelector('.cond-value-wrap').innerHTML = valueInputHTML(column);
+}
+
+function addConditionRow() {
+  const id = conditionRowSeq++;
+  document.getElementById('cond-rows').insertAdjacentHTML('beforeend', conditionRowHTML(id));
+  onConditionColumnChange(id);
+  lucide.createIcons();
+}
+
+function removeConditionRow(id) {
+  const rows = document.querySelectorAll('#cond-rows [data-row-id]');
+  if (rows.length <= 1) return; // always keep at least one row
+  document.querySelector(`#cond-rows [data-row-id="${id}"]`).remove();
+}
+
+function collectConditions() {
+  return [...document.querySelectorAll('#cond-rows [data-row-id]')].map(row => ({
+    column: row.querySelector('.cond-column').value,
+    operator: row.querySelector('.cond-operator').value,
+    value: row.querySelector('.cond-value').value.trim(),
+  })).filter(c => c.value !== '');
+}
+
+// pivotSearch jumps to Column Search with a single pre-filled condition —
+// the basic correlation primitive for page/server_name/journey_name/product/ip_address.
+function pivotSearch(column, value) {
   if (!value) return;
+  document.querySelector('[data-section="col"]').click();
+  document.getElementById('cond-rows').innerHTML = '';
+  addConditionRow();
+  const row = document.querySelector('#cond-rows [data-row-id]');
+  row.querySelector('.cond-column').value = column;
+  onConditionColumnChange(Number(row.dataset.rowId));
+  row.querySelector('.cond-operator').value = 'eq';
+  row.querySelector('.cond-value').value = value;
+  loadCol();
+}
+
+async function loadCol() {
+  renderDateRangeControl('col', 'loadCol');
+  const conditions = collectConditions();
+  if (!conditions.length) return;
+  const limit   = document.getElementById('col-limit').value || '';
+  const extract = document.getElementById('col-extract').value.trim();
 
   tableWrap('col-table-wrap', loadingState());
-  const params = new URLSearchParams({ column, value, like, regex });
+  const params = new URLSearchParams({ conditions: JSON.stringify(conditions), ...dateRangeParams('col') });
   if (limit) params.set('limit', limit);
-  if (from) params.set('from', from);
-  if (to) params.set('to', to);
   if (extract) params.set('extract', extract);
 
   const res = await fetch(`/api/col?${params}`);
@@ -745,11 +1095,16 @@ async function loadCol() {
 }
 
 // ── shared log table renderer ─────────────────────────────────────────────────
+// Keeps only the highest-signal columns visible; every other field (RowData,
+// StackTrace, Browser, Journey, Product, IP, flags...) lives in the Details
+// modal to avoid a 20-column mega-table.
 function renderLogTable(wrapId, rows, hasExtract) {
   if (!rows.length) {
     tableWrap(wrapId, emptyState('No records found.'));
     return;
   }
+  rememberRows(rows);
+
   const extractCol = hasExtract
     ? `<th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Extracted</th>`
     : '';
@@ -757,31 +1112,38 @@ function renderLogTable(wrapId, rows, hasExtract) {
     <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">ID</th>
     <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Timestamp</th>
     <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Level</th>
-    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Service</th>
-    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Message</th>
-    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Trace ID</th>
+    <th class="px-3 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Status</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Page</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Server</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Correlation ID</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Error</th>
     ${extractCol}
-    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Payload</th>
+    <th class="px-3 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider"></th>
   </tr></thead>`;
   const tbody = rows.map(r => {
-    const pay = r.payload_preview || '';
     const extractCell = hasExtract
       ? `<td class="px-3 py-3 font-mono text-xs text-primary">${escHtml(r.extracted_value || '—')}</td>`
       : '';
     return `<tr class="border-b border-border hover:bg-secondary/50 transition-colors text-sm">
-      <td class="px-3 py-3 font-mono text-xs">${r.id}</td>
+      <td class="px-3 py-3 font-mono text-xs">${r.web_log_id}</td>
       <td class="px-3 py-3 whitespace-nowrap text-xs text-muted-foreground">${r.timestamp}</td>
       <td class="px-3 py-3">${levelBadge(r.level)}</td>
-      <td class="px-3 py-3">${escHtml(r.service)}</td>
-      <td class="px-3 py-3 max-w-xs truncate" title="${escHtml(r.message)}">${escHtml(r.message)}</td>
-      <td class="px-3 py-3 font-mono text-xs cursor-pointer hover:text-primary" onclick="showTraceDetail('${escJs(r.trace_id)}')" title="View trace details">${escHtml(r.trace_id)}</td>
+      <td class="px-3 py-3 text-right font-mono text-xs">${r.response_status ?? '—'}</td>
+      <td class="px-3 py-3 max-w-xs truncate cursor-pointer hover:text-primary" title="${escHtml(r.page)}" onclick="pivotSearch('page','${escJs(r.page)}')">${escHtml(r.page)}</td>
+      <td class="px-3 py-3 max-w-[10rem] truncate cursor-pointer hover:text-primary" title="${escHtml(r.server_name)}" onclick="pivotSearch('server_name','${escJs(r.server_name)}')">${escHtml(r.server_name)}</td>
+      <td class="px-3 py-3 font-mono text-xs cursor-pointer hover:text-primary" onclick="showCorrelationDetail('${escJs(r.correlation_id)}')" title="View correlation timeline">${r.correlation_id ? escHtml(r.correlation_id) : '—'}</td>
+      <td class="px-3 py-3 max-w-xs truncate text-muted-foreground" title="${escHtml(r.error)}">${r.error ? escHtml(r.error) : '—'}</td>
       ${extractCell}
-      <td class="px-3 py-3 max-w-xs truncate cursor-pointer text-muted-foreground hover:text-foreground" onclick="showPayload('${escJs(pay)}')" title="Click to expand">${escHtml(pay)}</td>
+      <td class="px-3 py-3 text-right">
+        <button onclick="showRecordDetail(${r.web_log_id})" class="btn btn-ghost btn-sm gap-1" title="View full record">
+          <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+        </button>
+      </td>
     </tr>`;
   }).join('');
   tableWrap(wrapId, `
     <p class="text-sm text-muted-foreground">${rows.length.toLocaleString()} record(s)</p>
-    <div class="rounded-lg border border-border overflow-hidden">
+    <div class="rounded-lg border border-border overflow-x-auto scrollbar-thin">
       <table class="w-full">${thead}<tbody>${tbody}</tbody></table>
     </div>`);
 }
@@ -843,6 +1205,51 @@ function runSeed() {
     }
   };
   es.onerror = () => { es.close(); document.getElementById('btn-seed').disabled = false; };
+}
+
+// ── import csv ────────────────────────────────────────────────────────────────
+function runImportCSV() {
+  const path = document.getElementById('import-path').value.trim();
+  if (!path) return;
+
+  document.getElementById('btn-import').disabled = true;
+  document.getElementById('import-progress-wrap').classList.remove('hidden');
+  const bar = document.getElementById('import-bar');
+  const rows = document.getElementById('import-rows');
+  const lbl = document.getElementById('import-label');
+  const log = document.getElementById('import-sse-log');
+  bar.style.width = '100%';
+  bar.classList.remove('bg-red-500');
+  bar.classList.add('animate-pulse');
+  rows.textContent = '0 rows';
+  lbl.textContent = 'Importing records...';
+  log.textContent = '';
+
+  const es = new EventSource(`/api/import?path=${encodeURIComponent(path)}`);
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    const line = document.createElement('div');
+    line.textContent = JSON.stringify(d);
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+
+    if (d.type === 'progress') {
+      rows.textContent = `${d.done.toLocaleString()} rows`;
+    } else if (d.type === 'done') {
+      bar.classList.remove('animate-pulse');
+      lbl.textContent = `Done in ${d.elapsed}`;
+      es.close();
+      document.getElementById('btn-import').disabled = false;
+      setTimeout(() => document.querySelector('[data-section="summary"]').click(), 800);
+    } else if (d.type === 'error') {
+      bar.classList.remove('animate-pulse');
+      bar.classList.add('bg-red-500');
+      lbl.textContent = 'Error: ' + d.message;
+      es.close();
+      document.getElementById('btn-import').disabled = false;
+    }
+  };
+  es.onerror = () => { es.close(); document.getElementById('btn-import').disabled = false; };
 }
 
 // ── seed-db ───────────────────────────────────────────────────────────────────
