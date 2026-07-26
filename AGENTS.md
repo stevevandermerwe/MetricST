@@ -1,174 +1,237 @@
-# AGENTS.md - Agentic Coding Guidelines
+# AGENTS.md — Agentic Coding Guidelines
 
-This file provides guidance for AI agents working in this repository.
+Project is `logexport` — Go CLI + HTTP dashboard + MCP server for ingesting web-log records into Parquet and querying them with DuckDB.
 
-## Project Overview
-
-`logexport` is a Go CLI tool that ingests web-log records — via synthetic generation, direct CSV import, or PostgreSQL export — into Parquet files and queries them using DuckDB. It uses Hive-style partitioning for efficient date-based queries. The schema mirrors a real WebLogs export (see `fake_data/fake.csv`); there is no stored severity/level column — the dashboard derives one from `response_status` at query time.
-
-## Build Commands
+## Quick start (no database)
 
 ```bash
-# Build for current platform (requires CGO due to go-duckdb)
-make native                    # Build for current machine
-go run .                      # Run directly without building
-
-# Build for specific platforms
-make darwin-amd64             # macOS Intel
-make darwin-arm64             # macOS Apple Silicon
-make linux-amd64              # Linux x86-64 (requires musl-cross)
-make linux-arm64              # Linux ARM64 (requires musl-cross)
-make windows-amd64            # Windows x86-64 (requires mingw-w64)
-
-# Build for all platforms
-make all
-
-# Clean build artifacts
-make clean
+go run . seed                # 1M synthetic records → data/
+go run . query summary       # inspect via CLI
+go run . serve               # http://localhost:8080
+go run . mcp                 # MCP stdio server (for Claude Desktop etc.)
 ```
 
-## Testing Commands
+## Build commands
 
 ```bash
-# Run all tests
-go test ./...
+go run .                     # Run directly (needs CGO)
+make native                  # Build for current machine
+make all                     # darwin + linux + windows
+make linux-docker            # Linux binaries via Docker (no local cross-compiler)
+make clean                   # rm -rf dist/
+make seed                    # Build native binary then run `seed`
+make query                   # Build native binary then run `query summary`
+make help                    # Print all targets with cross-compiler setup notes
+```
 
-# Run tests with verbose output
-go test -v ./...
+Cross-compilation requires CGO (go-duckdb dependency). macOS uses Apple clang; Linux cross-builds require Docker (`make linux-docker`) or `musl-cross` + `mingw-w64` brew formulae. See `make help`.
 
-# Run a single test
+## Test commands
+
+```bash
+go test ./...                # All tests
 go test -v -run TestName ./...
-
-# Run tests with coverage
 go test -cover ./...
 ```
 
-**Note**: There are currently no test files in this repository. When adding tests, place them in `*_test.go` files alongside the code they test.
+Tests exist in `internal/duckdb/conditions_test.go`, `internal/duckdb/data_test.go`, `internal/ops/row_data_fields_test.go`, `internal/ops/shared_test.go`. DuckDB tests open real in-memory DuckDB instances and write actual Parquet files via `t.TempDir()`.
 
-## Linting & Code Quality
+## Code quality
 
 ```bash
-# Run go vet
-go vet ./...
-
-# Format code (required before committing)
-gofmt -w .
-
-# Check for common issues
-go build ./...
-go install ./...
+gofmt -w .                   # Format (required before committing)
+go vet ./...                 # Static analysis
 ```
 
-## Code Style Guidelines
+## CLI commands
 
-### Formatting
-- Use `gofmt` or an IDE with Go formatting support
-- Run `gofmt -w .` before committing
-- Use Go 1.24.9 (see `go.mod`)
+All dispatch via `os.Args` switch in `main.go` (no cobra). Commands:
 
-### Imports
-- Group imports: stdlib first, then external packages
-- Use blank line between groups:
-  ```go
-  import (
-      "context"
-      "fmt"
-      "os"
-  
-      "github.com/jackc/pgx/v5/stdlib"
-      "github.com/marcboeker/go-duckdb"
-      "github.com/metricst/logexport/config"
-  )
-  ```
+| Command | Description |
+|---------|-------------|
+| `seed` | Generate 1M synthetic records → Parquet (no DB) |
+| `seed-db` | Insert 100K synthetic records into PostgreSQL |
+| `import <path.csv>` | CSV → Parquet (validates header, fails fast on mismatch) |
+| `export --full` | PostgreSQL web_logs → Parquet (all rows) |
+| `export --incremental` | Only rows since last run (state in `state/export_state.json`) |
+| `serve` | HTTP dashboard on `PORT` (default 8080) |
+| `query summary` | Counts by day and derived level |
+| `query errors` | Top 20 pages by problem-call volume |
+| `query correlation <id>` | All records sharing a correlation ID |
+| `query recent [N]` | Most recent N problem records (default 20) |
+| `query col <column> <value> [flags]` | Column search (exact, --like, --regex, --limit, --from, --to, --extract) |
+| `mcp` | MCP stdio server |
 
-### Naming Conventions
-- **Packages**: lowercase, short, descriptive (e.g., `config`, `models`, `parquet`)
-- **Exported types/functions**: PascalCase (e.g., `Config`, `Load()`, `Open()`)
-- **Unexported**: camelCase (e.g., `getEnv()`, `partitionKey`)
-- **Constants**: PascalCase for exported, camelCase for unexported
-- **Acronyms**: Keep original casing (e.g., `URL`, not `Url`)
-
-### Error Handling
-- Always handle errors explicitly; never ignore with `_`
-- Use `fmt.Errorf` with `%w` for wrapped errors:
-  ```go
-  if err != nil {
-      return fmt.Errorf("opening }
-  ```
-- postgres: %w", err)
-  Return errors the stack up; log at top entry-level points
-- Use `defer` for cleanup (e.g., `defer db.Close()`)
-- Check errors from `defer` calls (capturefirstErr` pattern `)
-
-### Context Usage
-- Pass `context.Context` as the first parameter to functions that perform I/O
-- Use `context.Background()` for top-level CLI commands
-- Check for context cancellation in long-running operations
-
-### Type Definitions
-- Place types in appropriate packages:
-  - `models/` for data structures (e.g., `LogRecord`)
-  - Package-specific types stay in their package
-- Use struct tags for serialization (e.g., `json:"field"`, `parquet:"field"`)
-
-### Database Operations
-- Use `database/sql` with pgx driver for PostgreSQL
-- Use parameterized queries to prevent SQL injection
-- Close resources with `defer`: `defer rows.Close()`, `defer db.Close()`
-- Use `QueryContext` and `ExecContext` for cancelable operations
-
-### Parquet/ DuckDB
-- Follow Hive partitioning: `year=YYYY/month=MM/day=DD/*.parquet`
-- Use `hive_partitioning := true` when querying with DuckDB
-- Validate column names against whitelists before SQL interpolation
-
-### CLI Commands
-- Follow the existing pattern in `main.go` using `os.Args`
-- Provide clear usage messages via `printUsage()`
-- Use flags consistently (e.g., `--full`, `--incremental`)
-
-### Documentation
-- Add package-level doc comments (e.g., `// Package parquet writes...`)
-- Document exported functions with what they do, not how:
-  ```go
-  // Open returns an in-memory DuckDB connection.
-  func Open() (*sql.DB, error)
-  ```
-- Include DDL examples in model comments when relevant
-
-## Project Structure
+## Project structure
 
 ```
-/                   # main.go, go.mod, Makefile
-config/             # Configuration loading
-models/             # Data structures
+main.go                 CLI entry, os.Args dispatch
+config/config.go        Env-var config loading (Load())
+models/log_record.go    LogRecord struct with parquet tags
+fake_data/fake.csv      Sample CSV for tests / import demo
+
 internal/
-  duckdb/           # DuckDB query wrappers
-  parquet/          # Parquet file writer
-  postgres/         # PostgreSQL reader
+  duckdb/               DuckDB query wrappers (conditions.go, data.go, querier.go)
+    conditions.go       Column whitelist, operator validation, SQL frag building
+    data.go             Query functions, result types, date range filtering
+    querier.go          CLI output formatting (tabwriter)
+  parquet/writer.go     Hive-partitioned Parquet writer (parquet-go library)
+  postgres/reader.go    Keyset-paginated PostgreSQL reader
+  ops/                  Seed gen, CSV import, export orchestration, row_data promotion
+    seed.go             RunSeed (1M records)
+    seed_db.go          RunSeedDB (100K into PG)
+    import_csv.go       RunImportCSV with header validation
+    export.go           RunExport with state persistence
+    row_data_fields.go  ExtractRowDataFields (IPAddress from JSON)
+    shared.go           GenerateWebLog, pools, helpers
+  web/                  Embedded HTTP dashboard
+    server.go           Routes, embed.FS for index.html
+    handlers.go         JSON API + SSE streaming handlers
+    static/index.html   Single-page dashboard UI
+  mcpserver/server.go   MCP stdio server (tools + resources + change watcher)
+
+data/                   Generated Parquet output (gitignored)
+state/                  Incremental export checkpoint (gitignored)
 ```
 
-## Environment Variables
+## Application architecture
 
-| Variable     | Description                          | Default                                    |
-|--------------|--------------------------------------|--------------------------------------------|
-| POSTGRES_DSN | PostgreSQL connection string         | postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable |
-| OUTPUT_DIR   | Parquet output root                 | data                                       |
-| BATCH_SIZE   | Rows per DB fetch                   | 10000                                      |
-| STATE_FILE   | Incremental export checkpoint path  | state/export_state.json                    |
+### Data flow
 
-## Quick Start for Development
-
-```bash
-# Generate test data (no database needed)
-go run . seed
-
-# Query the generated data
-go run . query summary
-go run . query errors
-go run . query trace <trace-id>
-
-# Run with PostgreSQL
-go run . export --full
-go run . export --incremental
 ```
+fake_data/*.csv ─── import ───┐
+                               │
+PostgreSQL web_logs ── export ─┼──▶ data/year=YYYY/month=MM/day=DD/*.parquet
+                               │      hive_partitioning=true
+synthetic generator ── seed ──┘
+                                      │
+                                      ▼
+                        DuckDB in-memory queries (summary, errors, correlation, col, recent)
+                                      │
+                                      ├── CLI (query subcommands)
+                                      ├── HTTP dashboard (/api/*)
+                                      └── MCP server (stdio)
+```
+
+### Three access surfaces
+
+Each surface supports the same query capabilities:
+- **CLI**: synchronous, tabwriter-formatted output
+- **HTTP dashboard**: JSON API + SSE streaming for long ops (seed, export, import)
+- **MCP server**: stdio-based tools + resource templates with change notification via polling
+
+### Key architectural decisions
+
+- **No severity/level column stored** — level is derived from `response_status` via a `CASE` expression at query time (ERROR ≥500, WARN ≥400, INFO <400, UNKNOWN for NULL)
+- **IPAddress is promoted from RowData JSON** at ingest time (seed, CSV import, PG export) via `ExtractRowDataFields`. Not stored in the source DB; added as a real Parquet column during the write path.
+- **All DuckDB queries use `read_parquet()` with `hive_partitioning := true`** — never a DuckDB-native table. Queries are fully dynamic (no persistent DuckDB catalog).
+- **Keyset pagination** for PostgreSQL exports (WHERE web_log_id > cursor ORDER BY web_log_id LIMIT N). No OFFSET.
+- **CSV import validates header before processing** — `validateCSVHeader` checks exact column order so a schema mismatch fails instantly.
+- **Context cancellation** is checked at batch boundaries (every 100 records in seed, every 1000 in CSV import).
+
+## Naming conventions
+
+- **Packages**: lowercase, short, descriptive (`config`, `models`, `duckdb`)
+- **Exported**: PascalCase (`Load()`, `Config`, `LogRecord`)
+- **Unexported**: camelCase (`getEnv`, `partitionKey`, `openOrGet`)
+- **Constants**: PascalCase exported, camelCase unexported
+- **Acronyms**: keep original casing (`URL`, not `Url`)
+
+## Error handling patterns
+
+```go
+// Wrap with %w for error chain
+return fmt.Errorf("duckdb: open: %w", err)
+
+// Use defer for cleanup with firstErr capture
+func (pw *PartitionedWriter) Close() error {
+    var firstErr error
+    for key, p := range pw.partitions {
+        if err := p.writer.Close(); err != nil && firstErr == nil {
+            firstErr = fmt.Errorf("closing writer for %s: %w", key, err)
+        }
+        if err := p.file.Close(); err != nil && firstErr == nil {
+            firstErr = fmt.Errorf("closing file for %s: %w", key, err)
+        }
+    }
+    return firstErr
+}
+```
+
+## Import groupings
+
+```go
+import (
+    "context"
+    "fmt"
+    "os"
+
+    "github.com/jackc/pgx/v5/stdlib"
+    "github.com/marcboeker/go-duckdb"
+    "github.com/metricst/logexport/config"
+)
+```
+
+## DuckDB query patterns
+
+### Column whitelist
+
+All user-supplied column names are validated against `queryableColumns` map in `internal/duckdb/conditions.go`. SQL values use `?` placeholders — never string interpolation for values.
+
+### Column types for operators
+
+- **Numeric columns** (`web_log_id`, `response_status`, `step_number`): support `eq`, `ne`, `gt`, `gte`, `lt`, `lte`
+- **Boolean columns** (`transferred_ind`, `transfer_failed_ind`, `cleansed_ind`, `compressed_ind`): support `eq`, `ne` only; parsed as `true`/`false`
+- **Text columns** (all others): support `eq`, `ne`, `like` (ILIKE), `regex` (regexp_matches)
+
+### Date range filtering
+
+Uses dual strategy: precise `created_on >= CAST(? AS TIMESTAMP)` for correctness, plus coarse Hive partition string comparison (`(year || '-' || month || '-' || day) >= ?`) as a performance optimization for file pruning.
+
+Bare dates (`2026-01-02`) remain inclusive of the full day via `upperBoundTimestamp`. RFC3339 timestamps (`2026-01-02T15:04:05Z`) pass through unchanged for precise ranges like "last 1 hour".
+
+### Large text column handling
+
+`row_data`, `stack_trace`, `sbs_responses` are truncated in list queries (`LEFT(col, N)` with N=80-200 depending on context). Full values are fetched on demand via `QueryFieldByID` (CLI not currently exposed; used by the HTTP/MCP APIs).
+
+### Problem record definition
+
+```sql
+(response_status >= 400 OR (error IS NOT NULL AND error != ''))
+```
+
+## Parquet writer
+
+Uses `github.com/parquet-go/parquet-go` (not go-duckdb for writing). The `PartitionedWriter` groups records by Hive partition key and opens one file per partition per run. Always call `Close()` — even on error paths — to avoid leaving corrupt Parquet files.
+
+Known issue: `openOrGet(key, t)` has an unused `t` parameter (`gopls unusedparams`).
+
+## Testing patterns
+
+- Tests write real Parquet files to `t.TempDir()` directories
+- DuckDB opens in-memory connections and reads back the written fixtures
+- `shared_test.go` uses fuzz-style invariant checks across 200 random seeds
+- `data_test.go` tests multi-condition AND queries, correlation search, and date range filtering (precise timestamps vs bare dates)
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `POSTGRES_DSN` | `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable` | PostgreSQL DSN |
+| `OUTPUT_DIR` | `data` | Parquet output root |
+| `BATCH_SIZE` | `10000` | Rows per PG fetch |
+| `STATE_FILE` | `state/export_state.json` | Incremental export checkpoint |
+| `PORT` | `8080` | HTTP dashboard port |
+| `SEED` | random | Deterministic seed generation |
+
+## Gotchas and non-obvious patterns
+
+1. **CGO is required** because `go-duckdb` links against DuckDB's C library. `go run .` and `go test` need a working C compiler. Cross-compilation is complex — use `make linux-docker` instead of setting up cross-compilers locally.
+2. **DuckDB opens in-memory** (`sql.Open("duckdb", "")`). There is no persisted DuckDB catalog; every query scans the filesystem for matching `.parquet` files.
+3. **The CSV importer is strict**: the header must match `expectedCSVHeader` exactly (order-sensitive). A mismatch fails immediately rather than misaligning columns.
+4. **The CLI is limited to single-condition queries** (`query col page User.Login`), but the HTTP and MCP APIs support multi-condition AND queries via JSON arrays. The `duckdb.ColumnQuery` type is the shared query model.
+5. **The MCP server's `parquetVersion` function has a bug**: it uses `filepath.Glob` instead of `os.Stat` to read file metadata, so the version signal is coarse. Change detection works but isn't file-modification-time precise.
+6. **RowData can be non-JSON**: sentinel values like `*`, `COMPRESSED:...`, or `Request: ...` are common. `ExtractRowDataFields` silently returns `""` for these (not an error).
+7. **`response_status` is nullable** (`*int64`). Numeric comparisons correctly exclude NULL rows (SQL three-valued logic). Boolean and string comparisons do not filter out NULLs.
+8. **The application binary is named `logexport`** but the module path is `github.com/metricst/logexport`. When building, check for references to both.
+9. **Output files use a run-tag timestamp** (`20060102_150405`) shared across all partitions in one run, so repeated `seed` runs produce separate files rather than overwriting.
